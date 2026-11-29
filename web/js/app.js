@@ -2121,6 +2121,7 @@ class DeadDrop {
     this._warnedSessionEnded = false;
     this._joinPending = false;
     this._closeQrVerify();
+    this._stopDrops(true);
     this._discardRecording({ quiet: true });
     this._stopCoverTraffic();
     this._endCallCleanup();
@@ -2466,6 +2467,7 @@ class DeadDrop {
     this._syncWakeLock();
     if (this._clipDeadline && Date.now() >= this._clipDeadline) this._clearClipboard();
     this.msgMgr?.sweep();
+    this._sweepDrops?.();
     this._flushUnseen();
   }
 
@@ -2476,6 +2478,7 @@ class DeadDrop {
     // The privacy screen covers the conversation, and the picture closes:
     // coming back should not open on it, and the screen must stay liftable.
     this._closeImage();
+    this._concealDrops?.();
     if (!this.el.chatWrap.classList.contains('hidden')) {
       this.el.privacyScreen.classList.remove('hidden');
     }

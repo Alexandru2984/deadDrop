@@ -7,7 +7,7 @@
 import { listContacts, loadDropRecord, saveDropRecord, listDropRecords, withDropRecords } from './identity.js';
 import { mintInbox, acceptCapability, sealDrop, namesToCheck, openDrop, DROP_TTLS, MAX_DROP_TEXT } from './drops.js';
 import { t } from './i18n.js';
-import { DROP_READ_TTLS, DROP_POLL_MS, h } from './app-shared.js';
+import { DROP_READ_TTLS, DROP_POLL_MS, h, linkify } from './app-shared.js';
 
 export class DropMethods {
   /* ── Messages left for an offline contact ──
@@ -58,11 +58,28 @@ export class DropMethods {
     this._dropGeneration = (this._dropGeneration || 0) + 1;
     if (clear) {
       // Leaving for sign-in: what was opened here goes with the session.
+      for (const card of this.el.dropsInbox?.querySelectorAll('.drop-opened') || []) {
+        clearInterval(card._timer);
+        for (const text of card.querySelectorAll('.drop-text')) text.textContent = '';
+      }
       this.el.dropsInbox.replaceChildren();
       this.el.dropsInbox.classList.add('hidden');
       this.el.dropsCompose.classList.add('hidden');
       this.el.dropsText.value = '';
       this._dropsOpened?.clear();
+    }
+  }
+
+  _sweepDrops() {
+    const now = Date.now();
+    for (const card of this.el.dropsInbox?.querySelectorAll('.drop-opened') || []) {
+      if (card._until && now >= card._until) card._remove?.();
+    }
+  }
+
+  _concealDrops() {
+    for (const card of this.el.dropsInbox?.querySelectorAll('.drop-opened') || []) {
+      card.classList.add('concealed');
     }
   }
 
@@ -155,30 +172,45 @@ export class DropMethods {
   }
 
   _renderOpenedDrop(label, message) {
-    const text = h('p', { class: 'drop-text', text: message.text });
+    const text = h('p', { class: 'drop-text' }, ...linkify(message.text));
     const close = h('button', { class: 'btn btn-sm', type: 'button', 'data-i18n': 'drops.close', text: t('drops.close') });
+    const copy = h('button', {
+      class: 'btn btn-sm drop-copy', type: 'button',
+      'data-i18n-aria': 'aria.msgCopy', 'aria-label': t('aria.msgCopy'), title: t('aria.msgCopy'),
+      text: '📋',
+    });
     const card = h('div', { class: 'drop-opened', role: 'article' },
       h('div', { class: 'drop-from', text: t('drops.from').replace('{name}', label) }),
       text);
+    card.addEventListener('click', () => card.classList.remove('concealed'));
     const remove = () => {
       clearInterval(card._timer);
       text.textContent = '';
       card.remove();
       this.el.dropsInbox.classList.toggle('hidden', this.el.dropsInbox.childElementCount === 0);
     };
-    close.addEventListener('click', remove);
+    card._remove = remove;
+    close.addEventListener('click', (e) => { e.stopPropagation(); remove(); });
+    copy.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (await this._copySecret?.(message.text)) {
+        copy.textContent = '✓';
+        setTimeout(() => { copy.textContent = '📋'; }, 1500);
+      }
+    });
     const ttl = DROP_READ_TTLS.has(message.readTtl) ? message.readTtl : 0;
     if (ttl) {
       const left = h('span', { class: 'drop-countdown', text: `${ttl}s` });
       const until = Date.now() + ttl * 1000;
+      card._until = until;
       card._timer = setInterval(() => {
         const secs = Math.ceil((until - Date.now()) / 1000);
         if (secs <= 0) remove();
         else left.textContent = `${secs}s`;
       }, 1000);
-      card.append(h('div', { class: 'drop-actions' }, left, close));
+      card.append(h('div', { class: 'drop-actions' }, left, close, copy));
     } else {
-      card.append(h('div', { class: 'drop-actions' }, close));
+      card.append(h('div', { class: 'drop-actions' }, close, copy));
     }
     return card;
   }

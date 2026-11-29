@@ -5,6 +5,8 @@
  */
 
 import { register as srpRegister, ClientLogin } from './srp.js';
+import { clearIdentity } from './identity.js';
+import { clearPrefs } from './prefs.js';
 import { t } from './i18n.js';
 import { passwordProblem, passphrase } from './util.js';
 import { firstAnswer } from './boot.js';
@@ -118,6 +120,15 @@ export class AuthMethods {
       }
       const usedDuress = !primaryOK && duressOK;
       this.username = auth.data.username;
+      if (usedDuress) {
+        // A decoy login under coercion must not open on the device's real saved
+        // contacts or waiting offline messages: wipe the local identity store
+        // before the landing page is shown, so neither this session nor a
+        // reload finds them.
+        this._identityGeneration = (this._identityGeneration || 0) + 1;
+        this.identity = null;
+        await clearIdentity().catch(() => {});
+      }
       // Transparent hardening upgrade: if the credential that just logged in
       // predates the PBKDF2 stretch, re-derive it stretched and store the new
       // verifier. The server routes this to the right slot (real vs duress).
@@ -336,6 +347,11 @@ export class AuthMethods {
       if (!res.ok) { say(serverMessage(res.data.error, 'err.connection')); return; }
       this.el.currentPass.value = '';
       this._cleanup();
+      this._identityGeneration = (this._identityGeneration || 0) + 1;
+      this.identity = null;
+      clearPrefs();
+      try { localStorage.removeItem('dd_lang'); } catch { /* storage may be blocked */ }
+      await clearIdentity().catch(() => {});
       location.replace(location.origin + '/');
     });
   }

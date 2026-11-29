@@ -184,6 +184,12 @@ const opened = await waitFor(() => bob.eval(`(() => {
 })()`), { timeout: 15000 });
 ok(opened && opened.text === SECRET && /Alice/.test(opened.from), `opening it shows what Alice wrote (${opened?.text})`);
 ok(opened && /^\d+s$/.test(opened.countdown || ''), `with the time it stays on screen counting down (${opened?.countdown})`);
+await bob.eval(`window.dispatchEvent(new Event('blur')); true`);
+ok(await bob.eval(`document.querySelector('.drop-opened')?.classList.contains('concealed')`),
+  'blurring the window conceals an opened drop on the landing page');
+await bob.eval(`document.querySelector('.drop-opened')?.click(); true`);
+ok(await bob.eval(`!document.querySelector('.drop-opened')?.classList.contains('concealed')`),
+  'and tapping the card reveals it again');
 
 await home(bob, 'Alice');
 await sleep(1500);
@@ -236,6 +242,36 @@ const afterWipe = await bob.eval(`(async () => {
 })()`);
 ok(afterWipe === 'no store' || afterWipe === 'no drops store' || afterWipe === 0,
   `a panic wipe takes every inbox key with it (${afterWipe})`);
+
+console.log('\nwhat a duress login leaves');
+await alice.eval(`(() => {
+  document.querySelector('#account-btn').click();
+  document.querySelector('#current-pass').value = ${JSON.stringify(PASS)};
+  document.querySelector('#duress-pass').value = 'decoy-passphrase-for-drops-7712';
+  document.querySelector('#set-duress-btn').click();
+  return true;
+})()`);
+await waitFor(() => alice.eval(`document.querySelector('#duress-msg')?.classList.contains('ok')`), { timeout: 15000 });
+await alice.eval(`document.querySelector('#logout-btn').click(); true`);
+await waitFor(() => alice.eval(`!document.querySelector('#auth')?.classList.contains('hidden')`), { timeout: 15000 });
+await alice.eval(`(() => {
+  document.querySelector('#auth-user').value = ${JSON.stringify(USERS[0])};
+  document.querySelector('#auth-pass').value = 'decoy-passphrase-for-drops-7712';
+  document.querySelector('#login-btn').click();
+  return true;
+})()`);
+await waitFor(() => alice.eval(`!document.querySelector('#landing')?.classList.contains('hidden')`), { timeout: 15000 });
+await sleep(500);
+const afterDuress = await alice.eval(`(async () => {
+  const dbs = await indexedDB.databases();
+  return {
+    hasStore: dbs.some((d) => d.name === 'deaddrop-identity'),
+    composeHidden: document.querySelector('#drops-compose').classList.contains('hidden'),
+    contactsChecked: document.querySelector('#contacts-toggle').checked,
+  };
+})()`);
+ok(!afterDuress.hasStore && afterDuress.composeHidden && !afterDuress.contactsChecked,
+  `a duress login wipes local saved contacts and drop keys (${JSON.stringify(afterDuress)})`);
 
 const errors = [...alice.errors, ...bob.errors];
 ok(errors.length === 0, `no uncaught exceptions${errors.length ? ': ' + errors[0] : ''}`);
