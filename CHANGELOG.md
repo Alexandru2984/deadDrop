@@ -9,6 +9,17 @@ SHA-256 of the client it serves. The build is reproducible, so the same commit
 yields the same binary on any machine with the same Go version — rebuild and
 compare rather than take a hash on trust.
 
+## 0.8.4 — 2026-11-29
+
+- The WebSocket library is updated past GO-2026-6278 (GHSA-w67g-5rqw-f597),
+  which since 23 November also covers the version used here: gorilla/websocket
+  1.5.3 made the masking keys of connections it *opens* with a predictable
+  generator. This server only
+  accepts connections and never opens one, so it never made such a key and
+  nothing it sent was affected; the update is to the commit that fixed it,
+  which also brings in `golang.org/x/net` for the library's proxy support. The
+  daily vulnerability check had failed on it since.
+
 ## 0.8.3 — 2026-11-17
 
 - **Built with Go 1.27.4**, the current major release, up from 1.26.11; the
