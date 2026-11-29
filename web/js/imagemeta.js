@@ -296,6 +296,173 @@ export function cleanGif(bytes) {
   return concat(kept);
 }
 
+// What a WAV file needs to play: its format, sample count (for non-PCM) and
+// samples. Everything else — LIST/INFO, embedded ID3, Broadcast Wave's bext,
+// field recorders' iXML, Adobe's _PMX XMP — is description, and goes.
+const WAV_KEPT = new Set(['fmt ', 'fact', 'data', 'ds64']);
+
+/**
+ * A copy of the WAV with only its audio format and sample chunks, its RIFF
+ * size updated to match. Null when it is not a WAV this can walk.
+ */
+export function cleanWav(bytes) {
+  const tag = (at) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.length < 20 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const riffEnd = Math.min(8 + view.getUint32(4, true), bytes.length);
+  const kept = [];
+  let sawFmt = false;
+  let sawData = false;
+  let pos = 12;
+  while (pos + 8 <= riffEnd) {
+    const length = view.getUint32(pos + 4, true);
+    const padded = length + (length & 1);
+    const chunkEnd = pos + 8 + padded;
+    if (pos + 8 + length > riffEnd) return null;
+    const type = tag(pos);
+    if (WAV_KEPT.has(type)) {
+      if (type === 'fmt ') sawFmt = true;
+      if (type === 'data') sawData = true;
+      const slice = bytes.slice(pos, Math.min(chunkEnd, riffEnd));
+      if (slice.length < 8 + padded) {
+        const aligned = new Uint8Array(8 + padded);
+        aligned.set(slice);
+        kept.push(aligned);
+      } else {
+        kept.push(slice);
+      }
+    }
+    pos = Math.min(chunkEnd, riffEnd);
+  }
+  if (!sawFmt || !sawData) return null;
+  const body = concat(kept);
+  const out = new Uint8Array(12 + body.length);
+  out.set(bytes.subarray(0, 12));
+  new DataView(out.buffer).setUint32(4, 4 + body.length, true);
+  out.set(body, 12);
+  return out;
+}
+
+/**
+ * Skips any leading ID3v2 tags starting at `start`. Returns the byte offset
+ * after them, or -1 if an ID3v2 header is malformed or overruns `bytes`.
+ */
+export function skipId3v2(bytes, start = 0) {
+  let pos = start;
+  while (pos + 10 <= bytes.length
+    && bytes[pos] === 0x49 && bytes[pos + 1] === 0x44 && bytes[pos + 2] === 0x33) {
+    if (bytes[pos + 3] === 0xff || bytes[pos + 4] === 0xff) return -1;
+    if ((bytes[pos + 6] | bytes[pos + 7] | bytes[pos + 8] | bytes[pos + 9]) & 0x80) return -1;
+    const size = ((bytes[pos + 6] & 0x7f) << 21)
+      | ((bytes[pos + 7] & 0x7f) << 14)
+      | ((bytes[pos + 8] & 0x7f) << 7)
+      | (bytes[pos + 9] & 0x7f);
+    const footer = (bytes[pos + 5] & 0x10) ? 10 : 0;
+    pos += 10 + size + footer;
+    if (pos > bytes.length) return -1;
+  }
+  return pos;
+}
+
+/** True when `bytes[pos..pos+4]` is a valid MPEG audio frame header. */
+export function isMpegAudioFrame(bytes, pos) {
+  if (pos + 4 > bytes.length) return false;
+  if (bytes[pos] !== 0xff || (bytes[pos + 1] & 0xe0) !== 0xe0) return false;
+  const version = (bytes[pos + 1] >> 3) & 3;
+  const layer = (bytes[pos + 1] >> 1) & 3;
+  const bitrate = (bytes[pos + 2] >> 4) & 0x0f;
+  const sampleRate = (bytes[pos + 2] >> 2) & 3;
+  return version !== 1 && layer !== 0 && bitrate !== 0 && bitrate !== 15 && sampleRate !== 3;
+}
+
+/**
+ * A copy of the MP3 without leading ID3v2 tags or trailing ID3v1, APEv2 and
+ * Lyrics3v2 tags. Null when no valid MPEG audio frame follows.
+ */
+export function cleanMp3(bytes) {
+  let start = skipId3v2(bytes, 0);
+  if (start < 0) return null;
+  let end = bytes.length;
+  let strippedTail = true;
+  while (strippedTail && end > start) {
+    strippedTail = false;
+    if (end - start >= 128
+      && bytes[end - 128] === 0x54 && bytes[end - 127] === 0x41 && bytes[end - 126] === 0x47
+      && bytes[end - 125] !== 0x2b) {
+      end -= 128;
+      strippedTail = true;
+    }
+    if (end - start >= 227
+      && bytes[end - 227] === 0x54 && bytes[end - 226] === 0x41
+      && bytes[end - 225] === 0x47 && bytes[end - 224] === 0x2b) {
+      end -= 227;
+      strippedTail = true;
+    }
+    if (end - start >= 32
+      && String.fromCharCode(...bytes.subarray(end - 32, end - 24)) === 'APETAGEX') {
+      const view = new DataView(bytes.buffer, bytes.byteOffset + end - 32, 32);
+      const tagSize = view.getUint32(12, true);
+      const flags = view.getUint32(20, true);
+      const total = tagSize + ((flags & 0x80000000) ? 32 : 0);
+      if (tagSize >= 32 && total <= end - start) {
+        end -= total;
+        strippedTail = true;
+      }
+    }
+    if (end - start >= 15
+      && String.fromCharCode(...bytes.subarray(end - 9, end)) === 'LYRICS200') {
+      const sizeStr = String.fromCharCode(...bytes.subarray(end - 15, end - 9));
+      if (/^\d{6}$/.test(sizeStr)) {
+        const total = Number.parseInt(sizeStr, 10) + 15;
+        if (total <= end - start
+          && String.fromCharCode(...bytes.subarray(end - total, end - total + 11)) === 'LYRICSBEGIN') {
+          end -= total;
+          strippedTail = true;
+        }
+      }
+    }
+  }
+  while (start < end && bytes[start] === 0) start++;
+  if (!isMpegAudioFrame(bytes, start)) return null;
+  return bytes.slice(start, end);
+}
+
+/**
+ * A copy of the FLAC keeping only STREAMINFO (0) and SEEKTABLE (3) metadata
+ * blocks before the audio frames — dropping VORBIS_COMMENT (4), PICTURE (6),
+ * APPLICATION (2), CUESHEET (5) and PADDING (1), plus any prepended ID3v2 tag.
+ */
+export function cleanFlac(bytes) {
+  let pos = skipId3v2(bytes, 0);
+  if (pos < 0 || pos + 4 > bytes.length) return null;
+  if (bytes[pos] !== 0x66 || bytes[pos + 1] !== 0x4c || bytes[pos + 2] !== 0x61 || bytes[pos + 3] !== 0x43) {
+    return null;
+  }
+  pos += 4;
+  const blocks = [];
+  let isLast = false;
+  while (!isLast) {
+    if (pos + 4 > bytes.length) return null;
+    const header = bytes[pos];
+    isLast = (header & 0x80) !== 0;
+    const type = header & 0x7f;
+    if (type === 127) return null;
+    const length = (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3];
+    const blockEnd = pos + 4 + length;
+    if (blockEnd > bytes.length) return null;
+    if (blocks.length === 0 && (type !== 0 || length !== 34)) return null;
+    if (type === 0 || type === 3) {
+      const copy = bytes.slice(pos, blockEnd);
+      copy[0] = type;
+      blocks.push(copy);
+    }
+    pos = blockEnd;
+  }
+  if (!blocks.length || pos >= bytes.length) return null;
+  blocks[blocks.length - 1][0] |= 0x80;
+  return concat([Uint8Array.of(0x66, 0x4c, 0x61, 0x43), ...blocks, bytes.subarray(pos)]);
+}
+
 function concat(parts) {
   const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
   let at = 0;

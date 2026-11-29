@@ -28,10 +28,18 @@
 
 import { DOCUMENTS, DOCUMENT_EXTENSIONS, scrubDocument } from './docscrub.js';
 import { scrubPdf } from './pdfscrub.js';
-import { cleanGif, cleanJpeg, cleanPng, cleanWebp } from './imagemeta.js';
+import {
+  cleanFlac, cleanGif, cleanJpeg, cleanMp3, cleanPng, cleanWav, cleanWebp,
+  isMpegAudioFrame, skipId3v2,
+} from './imagemeta.js';
 
 // Cleaned where they lie, losslessly, before a canvas is tried.
-const LOSSLESS = { 'image/jpeg': cleanJpeg, 'image/png': cleanPng, 'image/webp': cleanWebp, 'image/gif': cleanGif };
+const LOSSLESS = {
+  'image/jpeg': cleanJpeg, 'image/png': cleanPng, 'image/webp': cleanWebp, 'image/gif': cleanGif,
+  'audio/mpeg': cleanMp3, 'audio/mp3': cleanMp3,
+  'audio/wav': cleanWav, 'audio/x-wav': cleanWav, 'audio/wave': cleanWav,
+  'audio/flac': cleanFlac, 'audio/x-flac': cleanFlac,
+};
 
 // Formats a canvas can write back without changing what kind of file it is.
 const SCRUBBABLE = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -45,7 +53,7 @@ const CONVERTED = new Set(['image/heic', 'image/heif', 'image/avif', 'image/tiff
 const BY_EXTENSION = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
   mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/mp4', '3gp': 'video/3gpp',
-  m4a: 'audio/mp4',
+  m4a: 'audio/mp4', mp3: 'audio/mpeg', wav: 'audio/wav', flac: 'audio/flac',
   heic: 'image/heic', heif: 'image/heif', avif: 'image/avif', tif: 'image/tiff', tiff: 'image/tiff',
   ...DOCUMENT_EXTENSIONS,
   pdf: 'application/pdf',
@@ -70,12 +78,15 @@ const EXT = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
   'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/3gpp': '3gp',
   'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a',
+  'audio/mpeg': 'mp3', 'audio/mp3': 'mp3',
+  'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav',
+  'audio/flac': 'flac', 'audio/x-flac': 'flac',
 };
 
 // Names a camera, a screenshot tool or a messaging app writes by itself. They
 // carry the same thing EXIF did — IMG_20261014_153212, PXL_…, Screenshot
 // 2026-10-14 at 15.32.12 — the moment it was taken, and often which phone.
-const GENERATED_PREFIX = /^(img|pxl|dsc|dscn|dcim|mvimg|vid|photo|image|screenshot|screen ?shot|scr|captura|whatsapp ?image|signal|telegram|snapchat|fb_img)[-_ .]/i;
+const GENERATED_PREFIX = /^(img|pxl|dsc|dscn|dcim|mvimg|vid|photo|image|screenshot|screen ?shot|screen[-_ ]?recording|scr|captura|voice|audio|rec|recording|gopro|gx|dji|whatsapp ?(image|video|audio)|signal|telegram|snapchat|fb_img)[-_ .]/i;
 const DATE_OR_TIME = /\d{8}|\d{6}[-_]\d{6}|\d{4}[-_.]\d{2}[-_.]\d{2}|\d{2}[.:]\d{2}[.:]\d{2}|\d{10,}/;
 
 /**
@@ -129,6 +140,25 @@ function matchesType(bytes, type) {
   if (type === 'image/png') return starts([137, 80, 78, 71, 13, 10, 26, 10]);
   if (type === 'image/gif') return /^GIF8[79]a/.test(text);
   if (type === 'image/webp') return text.startsWith('RIFF') && text.slice(8, 12) === 'WEBP';
+  if (type === 'audio/wav' || type === 'audio/x-wav' || type === 'audio/wave') {
+    return text.startsWith('RIFF') && text.slice(8, 12) === 'WAVE';
+  }
+  if (type === 'audio/flac' || type === 'audio/x-flac') {
+    if (text.startsWith('fLaC')) return true;
+    const pos = skipId3v2(bytes, 0);
+    return pos > 0 && (pos >= bytes.length || text.slice(pos, pos + 4) === 'fLaC');
+  }
+  if (type === 'audio/mpeg' || type === 'audio/mp3') {
+    if (bytes.length >= 10 && text.startsWith('ID3') && bytes[3] < 0xff && bytes[4] < 0xff
+      && ((bytes[6] | bytes[7] | bytes[8] | bytes[9]) & 0x80) === 0) {
+      const pos = skipId3v2(bytes, 0);
+      if (pos < 0 || pos >= bytes.length) return true;
+      let at = pos;
+      while (at < bytes.length && bytes[at] === 0) at++;
+      return at >= bytes.length || isMpegAudioFrame(bytes, at);
+    }
+    return isMpegAudioFrame(bytes, 0);
+  }
   if (type === 'image/tiff') return starts([0x49, 0x49, 42, 0]) || starts([0x4d, 0x4d, 0, 42]);
   if (type === 'image/heic' || type === 'image/heif' || type === 'image/avif') {
     if (text.slice(4, 8) !== 'ftyp' || bytes.length < 16) return false;
@@ -149,7 +179,7 @@ function matchesType(bytes, type) {
 }
 
 // Boxes that hold nothing but description: where, when, which device.
-const BLANK = new Set(['udta', 'meta', 'uuid']);
+const BLANK = new Set(['udta', 'meta', 'uuid', 'XMP_', 'ID32', 'auth', 'titl', 'dscp', 'cprt']);
 // Headers with a creation and a modification time right after version/flags.
 const TIMED = new Set(['mvhd', 'tkhd', 'mdhd']);
 // Boxes made only of other boxes, on the way down to the ones above.

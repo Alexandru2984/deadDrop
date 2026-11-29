@@ -44,7 +44,7 @@
  * and PowerPoint's comments. See withoutReview.
  */
 
-import { blankJpegMeta, jpegEnd, stripPngMeta } from './imagemeta.js';
+import { blankJpegMeta, cleanGif, cleanWebp, jpegEnd, stripPngMeta } from './imagemeta.js';
 
 export const DOCUMENTS = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -99,7 +99,7 @@ const MAX_META_BYTES = 1 << 20;
 const MAX_PART_BYTES = 16 << 20;
 // Where Word, Excel, PowerPoint and LibreOffice keep pictures, thumbnails
 // included.
-const PICTURE = /\.(jpe?g|png)$/i;
+const PICTURE = /\.(jpe?g|png|webp|gif)$/i;
 // Office's copy of the printer's settings, one per document or sheet.
 const PRINTER = /^(?:word|xl|ppt)\/printerSettings\/[^/]+\.bin$/i;
 
@@ -351,6 +351,14 @@ async function replacementFor(bytes, entry, odf, ids, removeKept) {
   if (!PICTURE.test(name)) return null;
   const picture = await partOf(bytes, entry);
   if (/\.png$/i.test(name)) return stripPngMeta(picture);
+  if (/\.webp$/i.test(name)) {
+    const out = cleanWebp(picture);
+    return out && out.length !== picture.length ? out : null;
+  }
+  if (/\.gif$/i.test(name)) {
+    const out = cleanGif(picture);
+    return out && out.length !== picture.length ? out : null;
+  }
   const blanked = blankJpegMeta(picture);
   const end = jpegEnd(picture);
   if (end > 0 && end < picture.length) return picture.subarray(0, end);

@@ -1117,11 +1117,109 @@ for (const [extension, mime] of [
     ok(typeOf(f) === mime && isScrubbable(f), `${extension} falls back to its supported type`);
   }
 }
-for (const [extension, mime] of [['jpg', 'image/jpeg'], ['png', 'image/png'], ['mp4', 'video/mp4'], ['pdf', 'application/pdf']]) {
+for (const [extension, mime] of [['jpg', 'image/jpeg'], ['png', 'image/png'], ['mp4', 'video/mp4'], ['pdf', 'application/pdf'], ['mp3', 'audio/mpeg'], ['wav', 'audio/wav'], ['flac', 'audio/flac']]) {
   let refused = false;
   try { await scrubFile(new File(['private metadata in an unrelated format'], `file.${extension}`, { type: mime })); }
   catch (err) { refused = err.message === 'File content does not match its type'; }
   ok(refused, `a forged ${extension} label cannot report unrelated bytes as cleaned`);
+}
+
+console.log('audio files (MP3, WAV, FLAC) and embedded WebP/GIF in documents');
+{
+  // 1. MP3 with leading ID3v2.3 tag, two MPEG-1 Layer III frames, trailing APEv2 and ID3v1 tags
+  const id3Payload = Buffer.from(`TPE1\0\0\0\x10\0\0\0${AUTHOR}COMM\0\0\0\x12\0\0\0eng\0${GPS_TEXT}`);
+  const synchsafe = (n) => Buffer.from([(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f]);
+  const id3v2 = Buffer.concat([Buffer.from('ID3\x03\x00\x00'), synchsafe(id3Payload.length), id3Payload]);
+  // Valid MPEG-1 Layer III 128kbps 44.1kHz frame header: 0xFF 0xFB 0x90 0x00 + 60 bytes
+  const mpegAudio = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x00]), Buffer.alloc(60, 0x55)]);
+  const apeItem = Buffer.from(`\x0b\0\0\0\0\0\0\0Artist\0${AUTHOR}`);
+  const apeFooter = Buffer.alloc(32);
+  apeFooter.write('APETAGEX', 0, 'ascii');
+  apeFooter.writeUInt32LE(2000, 8);
+  apeFooter.writeUInt32LE(apeItem.length + 32, 12);
+  apeFooter.writeUInt32LE(1, 16);
+  const id3v1 = Buffer.alloc(128);
+  id3v1.write('TAG', 0, 'ascii');
+  id3v1.write('Secret Track', 3, 'ascii');
+  id3v1.write(AUTHOR, 33, 'ascii');
+  const mp3Bytes = Buffer.concat([id3v2, mpegAudio, apeItem, apeFooter, id3v1]);
+  const mp3Clean = await scrubFile(new File([mp3Bytes], 'Voice 001.mp3', { type: 'audio/mpeg' }));
+  const mp3Out = Buffer.from(await mp3Clean.arrayBuffer());
+  ok(mp3Clean.name === 'recording.mp3' && mp3Out.equals(mpegAudio)
+    && !mp3Out.includes(AUTHOR) && !mp3Out.includes(GPS_TEXT),
+    'an MP3 loses its ID3v2, APEv2 and ID3v1 tags and device-generated name while keeping its audio frames intact');
+
+  // 2. WAV with fmt, LIST/INFO, bext, id3 and data chunks
+  const wavChunk = (id, body) => {
+    const pad = body.length & 1 ? Buffer.from([0]) : Buffer.alloc(0);
+    const head = Buffer.alloc(8);
+    head.write(id, 0, 'ascii');
+    head.writeUInt32LE(body.length, 4);
+    return Buffer.concat([head, body, pad]);
+  };
+  const fmtBody = Buffer.from([1, 0, 1, 0, 0x44, 0xac, 0, 0, 0x88, 0x58, 1, 0, 2, 0, 16, 0]);
+  const dataBody = Buffer.from([0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0x80]);
+  const infoChunk = wavChunk('LIST', Buffer.concat([Buffer.from('INFOIART\x10\0\0\0'), Buffer.from(AUTHOR)]));
+  const bextChunk = wavChunk('bext', Buffer.from(`Originator:${AUTHOR} GPS:${GPS_TEXT}`));
+  const id3Chunk = wavChunk('id3 ', id3v2);
+  const wavInner = Buffer.concat([wavChunk('fmt ', fmtBody), infoChunk, bextChunk, id3Chunk, wavChunk('data', dataBody)]);
+  const wavHead = Buffer.alloc(12);
+  wavHead.write('RIFF', 0, 'ascii');
+  wavHead.writeUInt32LE(4 + wavInner.length, 4);
+  wavHead.write('WAVE', 8, 'ascii');
+  const wavBytes = Buffer.concat([wavHead, wavInner]);
+  const wavClean = await scrubFile(new File([wavBytes], 'Recording_20261014.wav', { type: '' }));
+  const wavOut = Buffer.from(await wavClean.arrayBuffer());
+  const expectedWavInner = Buffer.concat([wavChunk('fmt ', fmtBody), wavChunk('data', dataBody)]);
+  ok(wavClean.name === 'recording.wav' && wavOut.length === 12 + expectedWavInner.length
+    && wavOut.readUInt32LE(4) === 4 + expectedWavInner.length
+    && !wavOut.includes(AUTHOR) && !wavOut.includes(GPS_TEXT) && wavOut.includes(dataBody),
+    'a WAV keeps its fmt and data chunks and loses LIST/INFO, bext and embedded ID3');
+
+  // 3. FLAC with prepended ID3v2, STREAMINFO, VORBIS_COMMENT, PICTURE, SEEKTABLE and audio frames
+  const flacBlock = (type, isLast, body) => {
+    const h = Buffer.from([(isLast ? 0x80 : 0) | type, (body.length >> 16) & 0xff, (body.length >> 8) & 0xff, body.length & 0xff]);
+    return Buffer.concat([h, body]);
+  };
+  const streamInfo = Buffer.alloc(34, 0x11);
+  const seekTable = Buffer.alloc(18, 0x22);
+  const vorbisComment = Buffer.from(`ARTIST=${AUTHOR}\0LOCATION=${GPS_TEXT}`);
+  const pictureBlock = Buffer.from(`COVER=${AUTHOR}`);
+  const flacAudio = Buffer.from([0xff, 0xf8, 0x69, 0x18, 0x00, 0x11, 0x22, 0x33]);
+  const flacBytes = Buffer.concat([
+    id3v2,
+    Buffer.from('fLaC', 'ascii'),
+    flacBlock(0, false, streamInfo),
+    flacBlock(4, false, vorbisComment),
+    flacBlock(6, false, pictureBlock),
+    flacBlock(3, true, seekTable),
+    flacAudio,
+  ]);
+  const flacClean = await scrubFile(new File([flacBytes], 'take.flac', { type: 'audio/flac' }));
+  const flacOut = Buffer.from(await flacClean.arrayBuffer());
+  const expectedFlac = Buffer.concat([
+    Buffer.from('fLaC', 'ascii'),
+    flacBlock(0, false, streamInfo),
+    flacBlock(3, true, seekTable),
+    flacAudio,
+  ]);
+  ok(flacClean.name === 'take.flac' && flacOut.equals(expectedFlac)
+    && !flacOut.includes(AUTHOR) && !flacOut.includes(GPS_TEXT),
+    'a FLAC keeps STREAMINFO, SEEKTABLE and its audio frames while losing VORBIS_COMMENT, PICTURE and prepended ID3v2');
+
+  // 4. Embedded WebP and GIF inside a Word document
+  const docWithWebpAndGif = zip([
+    { name: '[Content_Types].xml', data: '<Types/>' },
+    { name: 'word/document.xml', data: '<w:document><w:body><w:p>Hello</w:p></w:body></w:document>' },
+    { name: 'word/media/image1.webp', data: webp },
+    { name: 'word/media/image2.gif', data: gif },
+  ]);
+  const docCleaned = await scrubFile(new File([docWithWebpAndGif], 'note.docx', {
+    type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  }));
+  const docBytes = Buffer.from(await docCleaned.arrayBuffer());
+  ok(!docBytes.includes(AUTHOR) && !docBytes.includes(GPS_TEXT),
+    'embedded WebP and GIF pictures inside an Office document have their EXIF, XMP and comments removed too');
 }
 
 console.log(failures === 0 ? '\nALL PASS ✅' : `\n${failures} FAILURE(S) ❌`);
