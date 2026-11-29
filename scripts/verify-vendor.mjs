@@ -22,7 +22,7 @@
 
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, existsSync, rmSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,23 @@ const PACKAGES = {
   '@noble/curves': '2.2.0',
   jsqr: '1.4.0',
   'qrcode-generator': '1.5.2',
+};
+
+/**
+ * Each tarball's sha512 as the registry published it for that version. A
+ * download is checked against it before anything is read from it, and so is
+ * the cached copy, every run. The cache lives in a temporary directory, and a
+ * system that cleans those by age once emptied the unpacked files while
+ * leaving the directories — which this script took for a cache, so it compared
+ * the vendored files against nothing and failed every one. Now only the
+ * tarball is kept, it has to hash to its pin, and it is unpacked afresh.
+ */
+const INTEGRITY = {
+  '@noble/post-quantum': 'sha512-+pormrDZwjRw05U8ADK4JpHejo87+gBd+muRBB/ozztH5yhDLMDF4jHQWN3NQQAsu1zBNPWTG0ZwVI0CR29H0A==',
+  '@noble/hashes': 'sha512-IYqDGiTXab6FniAgnSdZwgWbomxpy9FtYvLKs7wCUs2a8RkITG+DFGO1DM9cr+E3/RgADRpFjrKVaJ1z6sjtEg==',
+  '@noble/curves': 'sha512-T/BoHgFXirb0ENSPBquzX0rcjXeM6Lo892a2jlYJkqk83LqZx0l1Of7DzlKJ6jkpvMrkHSnAcgb5JegL8SeIkQ==',
+  jsqr: 'sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==',
+  'qrcode-generator': 'sha512-pItrW0Z9HnDBnFmgiNrY1uxRdri32Uh9EjNYLPVC2zZ3ZRIIEqBoDgm4DkvDwNNDHTK7FNkmr8zAa77BYc9xNw==',
 };
 
 /**
@@ -124,19 +141,37 @@ function rewrite(source, pkg) {
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 const offline = process.argv.includes('--offline');
 
+// Unpacked here, fresh each run, and removed on the way out.
+const WORK = mkdtempSync(join(tmpdir(), 'deaddrop-vendor-'));
+process.on('exit', () => rmSync(WORK, { recursive: true, force: true }));
+
+const tarballDigest = (file) => 'sha512-' + createHash('sha512').update(readFileSync(file)).digest('base64');
+
 function fetchPackage(name, version) {
   const slug = name.replace('@', '').replace('/', '-');
-  const dir = join(CACHE, `${slug}-${version}`);
-  if (existsSync(join(dir, 'package'))) return join(dir, 'package');
-  if (offline) {
-    console.error(`vendor: --offline but ${name}@${version} is not cached at ${dir}`);
-    process.exit(2);
+  const tgz = join(CACHE, `${slug}-${version}.tgz`);
+  const pinned = INTEGRITY[name];
+  if (!existsSync(tgz) || tarballDigest(tgz) !== pinned) {
+    if (offline) {
+      console.error(`vendor: --offline but no intact copy of ${name}@${version} is cached at ${tgz}`);
+      process.exit(2);
+    }
+    mkdirSync(CACHE, { recursive: true });
+    const short = name.split('/').pop();
+    const url = `https://registry.npmjs.org/${name}/-/${short}-${version}.tgz`;
+    const part = `${tgz}.part`;
+    execFileSync('curl', ['-sSL', '--fail', '-o', part, url], { stdio: 'inherit' });
+    const got = tarballDigest(part);
+    if (got !== pinned) {
+      rmSync(part, { force: true });
+      console.error(`vendor: the registry's ${name}@${version} is ${got}, not the pinned ${pinned}`);
+      process.exit(2);
+    }
+    renameSync(part, tgz);
   }
-  mkdirSync(dir, { recursive: true });
-  const short = name.split('/').pop();
-  const url = `https://registry.npmjs.org/${name}/-/${short}-${version}.tgz`;
-  execFileSync('curl', ['-sSL', '--fail', '-o', join(dir, 'pkg.tgz'), url], { stdio: 'inherit' });
-  execFileSync('tar', ['-xzf', join(dir, 'pkg.tgz'), '-C', dir]);
+  const dir = join(WORK, slug);
+  mkdirSync(dir);
+  execFileSync('tar', ['-xzf', tgz, '-C', dir]);
   return join(dir, 'package');
 }
 

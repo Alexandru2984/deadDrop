@@ -19,6 +19,11 @@ compare rather than take a hash on trust.
   nothing it sent was affected; the update is to the commit that fixed it,
   which also brings in `golang.org/x/net` for the library's proxy support. The
   daily vulnerability check had failed on it since.
+- The check that the vendored cryptography and QR code are upstream's, byte
+  for byte, pins each package's published sha512 and verifies the download on
+  every run. It kept its copies in a temporary directory, and when the system
+  cleared the old files there but left the folders, it compared against
+  nothing and refused to deploy; the files themselves still match.
 
 ## 0.8.3 — 2026-11-17
 
