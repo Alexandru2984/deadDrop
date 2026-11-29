@@ -353,6 +353,8 @@ const STRINGS = {
     'qr.match': '✓ Codes match — waiting for the peer to confirm too',
     'qr.mismatch': '⛔ CODES DIFFER — the line may be intercepted. Stop.',
     'qr.cameraFail': 'Camera unavailable — compare the emoji code instead',
+    'verify.rekey': '🔄 New keys',
+    'msg.spoilerHint': 'Hidden text — tap to reveal or hide',
   },
   ro: {
     'tagline': 'Pseudonim · E2EE\u00a0verificat · Efemer',
@@ -700,6 +702,8 @@ const STRINGS = {
     'qr.match': '✓ Codurile se potrivesc — se așteaptă și confirmarea partenerului',
     'qr.mismatch': '⛔ CODURILE DIFERĂ — linia poate fi interceptată. Oprește-te.',
     'qr.cameraFail': 'Camera nu e disponibilă — compară codul emoji în schimb',
+    'verify.rekey': '🔄 Chei noi',
+    'msg.spoilerHint': 'Text ascuns — atinge pentru a afișa sau ascunde',
   },
 };
 

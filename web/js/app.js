@@ -1171,6 +1171,10 @@ class DeadDrop {
         this.el.msgInput.focus();
         this._maybeOpenInbox(peerId);
         break;
+      case 'rekeyed':
+        if (!s) return;
+        this._renderVerifyBar();
+        break;
       case 'insecure':
         // Commit-reveal handshake (or rekey) with THIS peer failed. Drop only that
         // pair — other verified sessions in the room are unaffected.
@@ -2479,6 +2483,7 @@ class DeadDrop {
     // coming back should not open on it, and the screen must stay liftable.
     this._closeImage();
     this._concealDrops?.();
+    for (const sp of document.querySelectorAll('.msg-spoiler.revealed')) sp.classList.remove('revealed');
     if (!this.el.chatWrap.classList.contains('hidden')) {
       this.el.privacyScreen.classList.remove('hidden');
     }

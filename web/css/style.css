@@ -749,6 +749,7 @@ select { cursor: pointer; width: auto; }
 
 .verify-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: inherit;
   margin-left: auto;
 }
@@ -902,6 +903,27 @@ select { cursor: pointer; width: auto; }
   align-self: flex-end;
   background: var(--mine);
   border: 1px solid var(--border);
+}
+
+.msg-spoiler {
+  display: inline;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--border);
+  color: transparent;
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.msg-spoiler:not(.revealed) a {
+  color: transparent;
+  pointer-events: none;
+  text-decoration: none;
+}
+.msg-spoiler.revealed {
+  background: rgba(0, 232, 123, 0.14);
+  color: var(--text);
+  user-select: text;
 }
 
 /* Reply, and delete for everyone: beside the bubble, in the space its 75%

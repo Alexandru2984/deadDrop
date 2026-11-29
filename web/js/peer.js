@@ -514,6 +514,10 @@ export class PeerConnection {
     if (!inner || typeof inner.type !== 'string') return;
     if (inner.type === 'rekey-offer') { await this._onRekeyOffer(inner); return; }
     if (inner.type === 'rekey-answer') { await this._onRekeyAnswer(inner); return; }
+    if (inner.type === 'rekey-request' && inner.v === PROTOCOL_VERSION) {
+      if (this.isInitiator && !this.crypto._pendingRekey) await this._doRekey();
+      return;
+    }
     if (inner.type === 'dtls-fp') { this._onPeerFingerprint(inner); return; }
     if (inner.type === 'identity-proof' && inner.v === PROTOCOL_VERSION) {
       await this._onIdentityProof(inner);
@@ -675,6 +679,16 @@ export class PeerConnection {
     if (this._rekeyTimeout) { clearTimeout(this._rekeyTimeout); this._rekeyTimeout = null; }
   }
 
+  /** Rotate session keys on demand. Either peer may ask; the initiator drives the ratchet. */
+  async rekeyNow() {
+    if (!this.crypto.established || !this.dc || this.dc.readyState !== 'open') return;
+    if (this.isInitiator) {
+      if (!this.crypto._pendingRekey) await this._doRekey();
+    } else {
+      await this._queueSealed({ type: 'rekey-request', v: PROTOCOL_VERSION });
+    }
+  }
+
   async _doRekey() {
     if (!this.crypto.established || !this.dc || this.dc.readyState !== 'open') return;
     const operation = this._sendQ.then(async () => {
@@ -717,6 +731,7 @@ export class PeerConnection {
         epoch: answer.epoch,
         publicKey: answer.publicKey,
       }, oldEpoch);
+      this.onStateChange('rekeyed', answer.epoch);
     });
     this._sendQ = operation.catch((err) => {
       console.warn('[peer] rekey accept failed — tearing down to avoid key divergence', err);
@@ -736,6 +751,7 @@ export class PeerConnection {
       clearTimeout(this._rekeyTimeout);
       this._rekeyTimeout = null;
       this._scheduleRekey(); // line up the next ratchet
+      this.onStateChange('rekeyed', this.crypto.sendEpoch);
     });
     this._sendQ = operation.catch((err) => {
       console.warn('[peer] rekey complete failed — tearing down to avoid key divergence', err);

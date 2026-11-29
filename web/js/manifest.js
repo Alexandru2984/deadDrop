@@ -30,6 +30,7 @@ export const REQUIRED_INTEGRITY_PATHS = Object.freeze([
   'js/app.js',
   'js/boot.js',
   'js/callsignal.js',
+  'js/clean.js',
   'js/crypto.js',
   'js/docscrub.js',
   'js/drops.js',

@@ -47,9 +47,24 @@ export class VerifyMethods {
         : (s.localVerified ? t('verify.waitingPeer') : t('verify.btn'));
       okBtn.disabled = s.localVerified;
       okBtn.addEventListener('click', () => this._markVerified(peerId, false, 'emoji'));
-      // The two actions travel together: when the row is too narrow they
-      // wrap below the code as a pair, not one above and one below.
-      row.append(label, sas, h('div', { class: 'verify-actions' }, qrBtn, okBtn));
+      // The actions travel together: when the row is too narrow they
+      // wrap below the code as a group, not one above and one below.
+      const actions = h('div', { class: 'verify-actions' }, qrBtn);
+      if (s.verified) {
+        const epoch = Math.max(0, s.crypto?.sendEpoch ?? 0);
+        const rekeyBtn = h('button', {
+          class: 'btn btn-sm verify-rekey',
+          type: 'button',
+          text: `${t('verify.rekey')} · #${epoch}`,
+        });
+        rekeyBtn.addEventListener('click', () => {
+          rekeyBtn.disabled = true;
+          s.conn.rekeyNow().catch(() => {});
+        });
+        actions.append(rekeyBtn);
+      }
+      actions.append(okBtn);
+      row.append(label, sas, actions);
       // Route and method each lead with an icon. Once everyone is verified
       // the bar folds to one line and only the icons show; the sentence stays
       // for screen readers and as a tooltip, and one tap unfolds it.

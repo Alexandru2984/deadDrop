@@ -142,7 +142,7 @@ export function trimUrl(raw) {
   return raw.slice(0, end);
 }
 
-export function linkify(text) {
+function linkifyUrls(text) {
   const parts = [];
   let last = 0;
   for (const match of text.matchAll(URL_IN_TEXT)) {
@@ -169,6 +169,36 @@ export function linkify(text) {
     last = match.index + raw.length;
   }
   if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+export const SPOILER_IN_TEXT = /\|\|([^\n|]+?)\|\|/g;
+
+export function linkify(text) {
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(SPOILER_IN_TEXT)) {
+    if (match.index > last) parts.push(...linkifyUrls(text.slice(last, match.index)));
+    const spoiler = h('span', {
+      class: 'msg-spoiler',
+      tabindex: '0',
+      title: t('msg.spoilerHint'),
+    }, ...linkifyUrls(match[1]));
+    const toggle = (e) => {
+      e.stopPropagation();
+      spoiler.classList.toggle('revealed');
+    };
+    spoiler.addEventListener('click', toggle);
+    spoiler.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggle(e);
+      }
+    });
+    parts.push(spoiler);
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push(...linkifyUrls(text.slice(last)));
   return parts;
 }
 

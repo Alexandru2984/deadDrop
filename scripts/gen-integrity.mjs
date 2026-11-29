@@ -39,8 +39,8 @@ const SRI_TARGETS = {
   'index.html': ['css/style.css', 'js/boot.js', 'js/app.js'],
   'about.html': ['css/style.css', 'css/about.css'],
   'about.ro.html': ['css/style.css', 'css/about.css'],
-  'guide.html': ['css/style.css', 'css/about.css'],
-  'guide.ro.html': ['css/style.css', 'css/about.css'],
+  'guide.html': ['css/style.css', 'css/about.css', 'js/clean.js'],
+  'guide.ro.html': ['css/style.css', 'css/about.css', 'js/clean.js'],
   'verify.html': ['css/style.css', 'css/about.css', 'js/verify.js'],
   'verify.ro.html': ['css/style.css', 'css/about.css', 'js/verify.js'],
 };
@@ -52,7 +52,7 @@ const SRI_TARGETS = {
 // Each page carries a `<script type="importmap">…</script>` placeholder in its
 // head, before any module script. The server derives the CSP hash for it from
 // the embedded page (see appassets.ImportMapHashes).
-const IMPORTMAP_PAGES = ['index.html', 'verify.html', 'verify.ro.html'];
+const IMPORTMAP_PAGES = ['index.html', 'guide.html', 'guide.ro.html', 'verify.html', 'verify.ro.html'];
 
 const sha256hex = (buf) => createHash('sha256').update(buf).digest('hex');
 const sha256b64 = (buf) => createHash('sha256').update(buf).digest('base64');

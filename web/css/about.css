@@ -35,6 +35,54 @@
   white-space: pre; line-height: 1.5; margin: 6px 0;
 }
 
+/* ── In-page file metadata cleaner (/guide.html) ── */
+.clean-box {
+  margin: 12px 0 16px;
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.clean-box.drag-over {
+  border-color: var(--accent);
+}
+#clean-pick {
+  white-space: normal;
+  text-align: center;
+}
+.clean-results {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.clean-results:empty { display: none; }
+.clean-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 13px;
+}
+.clean-name { color: var(--text); word-break: break-all; }
+.clean-status, .clean-note { font-size: 12px; }
+.clean-warn { font-size: 12px; color: var(--warn); line-height: 1.5; }
+.clean-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.doc a.clean-save {
+  color: var(--on-accent);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
 /* On a touch device the standalone links on these pages are controls, not
    prose: the back link and the manifest link are the only way off the page and
    need a finger-sized target. Inline links inside sentences are left alone. */
