@@ -162,9 +162,11 @@ type session struct {
 	duress    bool
 	expiresAt time.Time
 	// guestRoom is set only for a guest: the one room it may join. host is
-	// the account that vouched for it, kept for counting and never shown.
+	// the account that vouched for it, and hostKey is the session key that
+	// minted the pass, kept for counting and revocation and never shown.
 	guestRoom string
 	host      string
+	hostKey   string
 	// lastSeen tracks activity for the idle bound. It is an atomic so a validity
 	// check can refresh it while holding only a read lock — every WebSocket pump
 	// re-checks its session every few seconds, so this is a hot path.
@@ -304,8 +306,9 @@ func (sm *sessions) deleteUser(username string) {
 	sm.deleteUserExcept(username, "")
 }
 
-// deleteUserExcept ends every session of username but keepToken's, and says
-// how many it ended.
+// deleteUserExcept ends every session of username (and any guest session
+// vouched for by username outside keepToken) but keepToken's, and says how
+// many account sessions it ended.
 func (sm *sessions) deleteUserExcept(username, keepToken string) int {
 	keep := tokenKey(keepToken)
 	ended := 0
@@ -314,6 +317,8 @@ func (sm *sessions) deleteUserExcept(username, keepToken string) int {
 		if token != keep && s.username == username {
 			sm.revokeLocked(token, s)
 			ended++
+		} else if s.guestRoom != "" && s.host == username && (keep == "" || s.hostKey != keep) {
+			sm.revokeLocked(token, s)
 		}
 	}
 	sm.mu.Unlock()
@@ -324,8 +329,9 @@ func (sm *sessions) deleteUserKind(username string, duress bool) {
 	sm.deleteUserKindExcept(username, duress, "")
 }
 
-// deleteUserKindExcept ends username's primary or decoy sessions but
-// keepToken's, and says how many it ended.
+// deleteUserKindExcept ends username's primary or decoy sessions (and any
+// guest session vouched for by that kind outside keepToken) but keepToken's,
+// and says how many account sessions it ended.
 func (sm *sessions) deleteUserKindExcept(username string, duress bool, keepToken string) int {
 	keep := tokenKey(keepToken)
 	ended := 0
@@ -334,6 +340,8 @@ func (sm *sessions) deleteUserKindExcept(username string, duress bool, keepToken
 		if token != keep && s.username == username && s.duress == duress {
 			sm.revokeLocked(token, s)
 			ended++
+		} else if s.guestRoom != "" && s.host == username && s.duress == duress && (keep == "" || s.hostKey != keep) {
+			sm.revokeLocked(token, s)
 		}
 	}
 	sm.mu.Unlock()
@@ -408,6 +416,10 @@ type Handler struct {
 	lockout    *lockout
 	challenges *challengeStore
 	guests     *guestPasses
+	// OnDeleteAccount, when set, is notified after an account deletion or decoy
+	// deletion succeeds so in-memory per-account state (such as waiting offline
+	// drops) can be purged for that credential kind.
+	OnDeleteAccount func(username string, duress bool)
 }
 
 func NewHandler(dataDir string) (*Handler, error) {
@@ -519,6 +531,38 @@ func (h *Handler) SessionPrincipal(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return h.sess.get(c.Value)
+}
+
+// DropPrincipalKey returns the in-memory drop quota key for username and
+// session kind. The separator is outside usernameRe so a decoy key can never
+// collide with an account name.
+func DropPrincipalKey(username string, duress bool) string {
+	if duress {
+		return "duress:" + username
+	}
+	return username
+}
+
+// SessionDropPrincipal returns the in-memory drop quota key for an account
+// session. Guests return ("", false); decoy sessions are bucketed separately
+// from primary sessions so a coerced login cannot exhaust the real account's
+// drop allowance.
+func (h *Handler) SessionDropPrincipal(r *http.Request) (string, bool) {
+	c, err := sessionCookie(r)
+	if err != nil {
+		return "", false
+	}
+	h.sess.mu.RLock()
+	s, ok := h.sess.m[tokenKey(c.Value)]
+	now := time.Now()
+	if !ok || !s.live(now) || s.guestRoom != "" {
+		h.sess.mu.RUnlock()
+		return "", false
+	}
+	s.lastSeen.Store(now.UnixNano())
+	username, duress := s.username, s.duress
+	h.sess.mu.RUnlock()
+	return DropPrincipalKey(username, duress), true
 }
 
 // setCookie detects HTTPS (via X-Forwarded-Proto from nginx) to set the Secure flag.

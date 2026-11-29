@@ -1,6 +1,7 @@
 package signaling
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -93,6 +94,24 @@ func (h *Hub) Snapshot() Stats {
 	reply := make(chan Stats, 1)
 	h.stats <- reply
 	return <-reply
+}
+
+// SnapshotContext reports what the hub currently holds, or returns false if
+// ctx ends before Run answers. Unlike spawning a goroutine around Snapshot,
+// a timed-out probe leaves no blocked sender behind if the hub is wedged.
+func (h *Hub) SnapshotContext(ctx context.Context) (Stats, bool) {
+	reply := make(chan Stats, 1)
+	select {
+	case h.stats <- reply:
+	case <-ctx.Done():
+		return Stats{}, false
+	}
+	select {
+	case stats := <-reply:
+		return stats, true
+	case <-ctx.Done():
+		return Stats{}, false
+	}
 }
 
 func (h *Hub) reserveConnection(principal string) bool {

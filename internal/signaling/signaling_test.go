@@ -1,6 +1,7 @@
 package signaling
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -754,4 +755,13 @@ func TestRoomBoundConnectionCanJoinOnlyItsRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectSignal(t, conn, "joined", "")
+}
+
+func TestSnapshotContextTimesOutWhenHubIsUnresponsive(t *testing.T) {
+	hub := NewHub() // deliberately not running hub.Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Millisecond)
+	defer cancel()
+	if _, ok := hub.SnapshotContext(ctx); ok {
+		t.Fatal("SnapshotContext succeeded against an unstarted hub")
+	}
 }

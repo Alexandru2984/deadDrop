@@ -306,6 +306,12 @@ func main() {
 		log.Fatalf("drop store init: %v", err)
 	}
 	go drops.Reap()
+	authH.OnDeleteAccount = func(username string, duress bool) {
+		drops.DeleteAccount(auth.DropPrincipalKey(username, true))
+		if !duress {
+			drops.DeleteAccount(auth.DropPrincipalKey(username, false))
+		}
+	}
 
 	hub := signaling.NewHub()
 	go hub.Run()
@@ -357,16 +363,12 @@ func main() {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		done := make(chan struct{})
-		go func() {
-			hub.Snapshot()
-			close(done)
-		}()
-		select {
-		case <-done:
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		if _, ok := hub.SnapshotContext(ctx); ok {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case <-time.After(5 * time.Second):
+		} else {
 			// Never hang the monitor: a hub that cannot answer in five seconds is
 			// exactly the failure this endpoint exists to report.
 			w.Header().Set("Content-Type", "application/json")
@@ -427,13 +429,9 @@ func main() {
 		_, _ = w.Write([]byte(`{"code":"` + code + `"}`))
 	})))
 
-	// Drops are for accounts: a guest has no contacts to leave anything for.
-	dropPrincipal := func(r *http.Request) (string, bool) {
-		if _, guest := authH.SessionGuestRoom(r); guest {
-			return "", false
-		}
-		return authH.SessionPrincipal(r)
-	}
+	// Drops are for accounts: a guest has no contacts to leave anything for,
+	// and a decoy session is bucketed separately from the real account.
+	dropPrincipal := authH.SessionDropPrincipal
 	dropRL := middleware.NewRateLimiter(10, 15, time.Minute)
 	dropReadRL := middleware.NewRateLimiter(30, 30, time.Minute)
 	mux.HandleFunc("/api/drop", middleware.RequireSameOrigin(perAccount(dropRL, drops.PutHandler(dropPrincipal))))
@@ -476,7 +474,7 @@ func main() {
 	}
 	// The file IndexNow's search engines read to know a submission is ours.
 	if key, _ := indexNowKey(); key != "" {
-		mux.HandleFunc("/"+key+".txt", indexNowKeyHandler(key))
+		mux.HandleFunc("/"+key+".txt", publicRL.Wrap(indexNowKeyHandler(key)))
 	}
 
 	addr := listenAddress(host, port)

@@ -571,14 +571,21 @@ func (h *Handler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[auth] could not clear duress credential on decoy delete: %v", err)
 		}
 		h.sess.deleteUserKind(username, true)
+		if h.OnDeleteAccount != nil {
+			h.OnDeleteAccount(username, true)
+		}
 	} else {
 		if err := h.store.deleteUser(username); err != nil {
 			jsonErr(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		h.sess.deleteUser(username)
+		if h.OnDeleteAccount != nil {
+			h.OnDeleteAccount(username, false)
+		}
 		log.Printf("[auth] account deleted")
 	}
+	setClearSiteData(w, r, false)
 	h.clearCookie(w, r)
 	jsonOK(w, map[string]string{"status": "ok"})
 }

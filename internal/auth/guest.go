@@ -42,7 +42,10 @@ const (
 	guestPassHexLen = 32
 )
 
-var errGuestCapacity = errors.New("guest capacity reached")
+var (
+	errGuestCapacity   = errors.New("guest capacity reached")
+	errHostSessionGone = errors.New("host session ended")
+)
 
 func isGuestPrincipal(principal string) bool {
 	return strings.HasPrefix(principal, guestPrincipalPrefix)
@@ -159,6 +162,10 @@ func isLowerHexString(s string) bool {
 // createGuest opens a session for a redeemed pass. It cannot be renewed or
 // widened: the room is fixed here and read back on every use.
 func (sm *sessions) createGuest(room, host string) (string, error) {
+	return sm.createGuestFromHost(room, host, "")
+}
+
+func (sm *sessions) createGuestFromHost(room, host, hostKey string) (string, error) {
 	id := make([]byte, 8)
 	if _, err := rand.Read(id); err != nil {
 		return "", err
@@ -172,6 +179,15 @@ func (sm *sessions) createGuest(room, host string) (string, error) {
 		sm.mu.Lock()
 		now := time.Now()
 		sm.removeExpiredLocked(now)
+		duress := false
+		if hostKey != "" {
+			hostSess, ok := sm.m[hostKey]
+			if !ok || !hostSess.live(now) || hostSess.guestRoom != "" || hostSess.username != host {
+				sm.mu.Unlock()
+				return "", errHostSessionGone
+			}
+			duress = hostSess.duress
+		}
 		if len(sm.m) >= maxSessions {
 			sm.mu.Unlock()
 			return "", errors.New("session limit reached")
@@ -191,7 +207,8 @@ func (sm *sessions) createGuest(room, host string) (string, error) {
 			return "", errGuestCapacity
 		}
 		entry := &session{
-			username: principal, guestRoom: room, host: host,
+			username: principal, duress: duress,
+			guestRoom: room, host: host, hostKey: hostKey,
 			expiresAt: now.Add(guestSessionTTL),
 		}
 		entry.lastSeen.Store(now.UnixNano())
@@ -312,7 +329,11 @@ func (h *Handler) GuestRedeem(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "invalid or used guest link", http.StatusForbidden)
 		return
 	}
-	token, err := h.sess.createGuest(pass.room, pass.host)
+	token, err := h.sess.createGuestFromHost(pass.room, pass.host, pass.hostKey)
+	if errors.Is(err, errHostSessionGone) {
+		jsonErr(w, "invalid or used guest link", http.StatusForbidden)
+		return
+	}
 	if err != nil {
 		w.Header().Set("Retry-After", "60")
 		jsonErr(w, "guest links are temporarily unavailable", http.StatusServiceUnavailable)

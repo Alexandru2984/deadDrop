@@ -251,3 +251,79 @@ func TestGuestLimitsPerHost(t *testing.T) {
 		t.Fatalf("one host's guests used up another's allowance: %v", err)
 	}
 }
+
+func TestRedeemedGuestSessionsRevokedWithHostAccountActions(t *testing.T) {
+	h := newTestHandler(t)
+	registerTestAccount(t, h, "alice", "primary password")
+	dSalt, dVerifier := testSRPCredential("alice", "decoy password")
+	if err := h.store.setDuress("alice", dSalt, dVerifier, defaultKdf); err != nil {
+		t.Fatal(err)
+	}
+
+	hostA := createTestSession(t, h, "alice", false)
+	hostB := createTestSession(t, h, "alice", false)
+	hostDuress := createTestSession(t, h, "alice", true)
+
+	guestA := sessionFrom(t, redeemGuestPass(h, passFrom(t, mintGuestPass(t, h, hostA, testRoom)), ""))
+	guestB := sessionFrom(t, redeemGuestPass(h, passFrom(t, mintGuestPass(t, h, hostB, testRoom)), ""))
+	guestDuress := sessionFrom(t, redeemGuestPass(h, passFrom(t, mintGuestPass(t, h, hostDuress, testRoom)), ""))
+
+	// SignOutOthers from hostA keeps hostA's guest alive, but revokes hostB's
+	// and hostDuress's redeemed guest sessions.
+	out, _ := json.Marshal(freshProof(t, h, "alice", "primary password"))
+	req := withSession(httptest.NewRequest(http.MethodPost, "/api/account/signout-others", bytes.NewReader(out)), hostA)
+	w := httptest.NewRecorder()
+	h.SignOutOthers(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("signout-others: got %d: %s", w.Code, w.Body.String())
+	}
+	assertSession(t, h, guestA, true, "guest vouched by the kept host session")
+	assertSession(t, h, guestB, false, "guest vouched by a signed-out host session")
+	assertSession(t, h, guestDuress, false, "guest vouched by a decoy host session")
+	if !h.sess.wasRevoked(guestB) || !h.sess.wasRevoked(guestDuress) {
+		t.Fatal("revoked guest sessions must be marked as revoked for live WebSocket termination")
+	}
+
+	// Changing the primary password revokes even hostA's redeemed guest session.
+	nSalt, nVerifier := testSRPCredential("alice", "new primary password")
+	callVerifierUpdate(t, h, hostA, "alice", "primary password", nSalt, nVerifier)
+	assertSession(t, h, guestA, false, "guest after host password change")
+	if !h.sess.wasRevoked(guestA) {
+		t.Fatal("guest revoked by password change was not recorded in revoked set")
+	}
+
+	// Deleting the account revokes any newly minted guest session and triggers OnDeleteAccount.
+	hostC := createTestSession(t, h, "alice", false)
+	guestC := sessionFrom(t, redeemGuestPass(h, passFrom(t, mintGuestPass(t, h, hostC, testRoom)), ""))
+	var deletedUser string
+	var deletedDuress bool
+	h.OnDeleteAccount = func(u string, d bool) {
+		deletedUser, deletedDuress = u, d
+	}
+	if del := deleteAccountRequest(t, h, hostC, "alice", "new primary password"); del.Code != http.StatusOK {
+		t.Fatalf("delete account: got %d: %s", del.Code, del.Body.String())
+	}
+	assertSession(t, h, guestC, false, "guest after host account deletion")
+	if deletedUser != "alice" || deletedDuress {
+		t.Fatalf("OnDeleteAccount called with (%q, %t), want (\"alice\", false)", deletedUser, deletedDuress)
+	}
+}
+
+func TestSessionDropPrincipalIsolatesPrimaryDuressAndGuests(t *testing.T) {
+	h := newTestHandler(t)
+	primary := createTestSession(t, h, "alice", false)
+	decoy := createTestSession(t, h, "alice", true)
+	guest := sessionFrom(t, redeemGuestPass(h, passFrom(t, mintGuestPass(t, h, primary, testRoom)), ""))
+
+	pKey, ok := h.SessionDropPrincipal(withSession(httptest.NewRequest(http.MethodPost, "/api/drop", nil), primary))
+	if !ok || pKey != "alice" {
+		t.Fatalf("primary drop principal = %q, %t", pKey, ok)
+	}
+	dKey, ok := h.SessionDropPrincipal(withSession(httptest.NewRequest(http.MethodPost, "/api/drop", nil), decoy))
+	if !ok || dKey == pKey || dKey != "duress:alice" {
+		t.Fatalf("decoy drop principal = %q, %t", dKey, ok)
+	}
+	if gKey, ok := h.SessionDropPrincipal(withSession(httptest.NewRequest(http.MethodPost, "/api/drop", nil), guest)); ok || gKey != "" {
+		t.Fatalf("guest drop principal = %q, %t; want refused", gKey, ok)
+	}
+}

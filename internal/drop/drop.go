@@ -209,7 +209,25 @@ func (s *Store) writeBox(id string, e *entry) error {
 		_ = s.root.Remove(tmp)
 		return err
 	}
+	if dir, err := s.root.Open("."); err == nil {
+		_ = dir.Sync()
+		_ = dir.Close()
+	}
 	return nil
+}
+
+// DeleteAccount drops every waiting box left by account.
+func (s *Store) DeleteAccount(account string) {
+	if account == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, e := range s.drops {
+		if e.account == account {
+			s.removeLocked(id)
+		}
+	}
 }
 
 func (s *Store) removeLocked(id string) {

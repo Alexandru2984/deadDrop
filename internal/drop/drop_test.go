@@ -203,3 +203,27 @@ func hex4(i int) string {
 	const digits = "0123456789abcdef"
 	return string([]byte{digits[i>>12&15], digits[i>>8&15], digits[i>>4&15], digits[i&15]})
 }
+
+func TestDeleteAccountRemovesOnlyItsWaitingBoxes(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("alice", idA, testBox, testIV, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("bob", idB, testBox, testIV, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	s.DeleteAccount("alice")
+	if got := s.Present([]string{idA, idB}); len(got) != 1 || got[0] != idB {
+		t.Fatalf("present after DeleteAccount(alice) = %v, want [%s]", got, idB)
+	}
+	if _, err := os.Stat(filepath.Join(dir, idA+".json")); !os.IsNotExist(err) {
+		t.Fatal("deleted account's box file remained on disk")
+	}
+	if err := s.Put("alice", idA, testBox, testIV, time.Hour); err != nil {
+		t.Fatalf("quota was not released after DeleteAccount: %v", err)
+	}
+}
