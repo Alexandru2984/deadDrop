@@ -101,10 +101,12 @@ changing the client served by an already-built binary.
   your sessions apart. That is what makes pinning possible and what costs
   unlinkability. A panic wipe destroys the key and every pin.
 - The initiator performs an authenticated fresh-ECDH rekey about every ten
-  minutes. The current and two previous epochs are retained for in-flight data.
-  This gives limited key-evolution/forward-secrecy properties, not a formally
-  verified Double Ratchet guarantee. JavaScript can drop key references but
-  cannot prove physical memory erasure by the browser or OS.
+  minutes, and either peer can trigger an immediate ratchet on demand from the
+  unfolded safety-code bar (`🔄 New keys · #N`). The current and two previous
+  epochs are retained for in-flight data. This gives limited
+  key-evolution/forward-secrecy properties, not a formally verified Double
+  Ratchet guarantee. JavaScript can drop key references but cannot prove
+  physical memory erasure by the browser or OS.
 - ML-KEM is intended to resist harvest-now/decrypt-later attacks if the primitive,
   vendored implementation, browser runtime, and hybrid construction remain sound;
   “post-quantum” is a design goal, not a promise against future cryptanalysis.
@@ -160,7 +162,10 @@ calls, or total volume. Optional cover packets are occasional randomized decoys
   nothing about who holds it: a guest compares the safety code like anyone
   else, and a guest's browser does not present its saved-contact key. The
   server learns that an account vouched for a guest in a room; it keeps that
-  in memory with the session and writes none of it down.
+  in memory with the session and writes none of it down. Redeemed guest
+  sessions stay bound to the host session that minted their pass, so changing
+  the account's password, signing out other sessions, or deleting the account
+  revokes the corresponding guest sessions as well.
 - Two saved contacts can leave each other messages while the other is
   offline. The keys are handed over in a verified session, never through the
   server: each side gives the other the start of a hash chain for its inbox,
@@ -215,8 +220,10 @@ calls, or total volume. Optional cover packets are occasional randomized decoys
   picture without re-encoding, keeping only the orientation; PNG, WebP and
   GIF keep only the blocks it takes to draw them, animation included; HEIC, AVIF
   and TIFF are re-encoded as JPEG; MP4/MOV/M4A files have their
-  location, device and time boxes blanked in place. Word, Excel, PowerPoint and
-  OpenDocument files have their property parts emptied — author, last editor,
+  location, device and time boxes blanked in place; MP3, WAV and FLAC files
+  lose ID3v2/ID3v1/APEv2 tags, RIFF LIST/INFO/bext/iXML chunks and Vorbis
+  comment/picture blocks without re-encoding their audio frames. Word, Excel,
+  PowerPoint and OpenDocument files have their property parts emptied — author, last editor,
   company, template path, times, editing time, custom properties — and every
   part's archive timestamp set to 1980. What names the person out of sight
   goes too: Word's template and mail merge paths keep only their file name,

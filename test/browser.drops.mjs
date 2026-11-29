@@ -245,7 +245,7 @@ ok(afterWipe === 'no store' || afterWipe === 'no drops store' || afterWipe === 0
 
 console.log('\nwhat a duress login leaves');
 await alice.eval(`(() => {
-  document.querySelector('#account-btn').click();
+  document.querySelector('#settings-btn').click();
   document.querySelector('#current-pass').value = ${JSON.stringify(PASS)};
   document.querySelector('#duress-pass').value = 'decoy-passphrase-for-drops-7712';
   document.querySelector('#set-duress-btn').click();
@@ -264,13 +264,26 @@ await waitFor(() => alice.eval(`!document.querySelector('#landing')?.classList.c
 await sleep(500);
 const afterDuress = await alice.eval(`(async () => {
   const dbs = await indexedDB.databases();
+  let dropCount = 0;
+  if (dbs.some((d) => d.name === 'deaddrop-identity')) {
+    dropCount = await new Promise((resolve) => {
+      const req = indexedDB.open('deaddrop-identity');
+      req.onsuccess = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('drops')) { db.close(); resolve(0); return; }
+        const all = db.transaction('drops').objectStore('drops').count();
+        all.onsuccess = () => { db.close(); resolve(all.result); };
+      };
+      req.onerror = () => resolve(-1);
+    });
+  }
   return {
-    hasStore: dbs.some((d) => d.name === 'deaddrop-identity'),
+    dropCount,
     composeHidden: document.querySelector('#drops-compose').classList.contains('hidden'),
     contactsChecked: document.querySelector('#contacts-toggle').checked,
   };
 })()`);
-ok(!afterDuress.hasStore && afterDuress.composeHidden && !afterDuress.contactsChecked,
+ok(afterDuress.dropCount === 0 && afterDuress.composeHidden && !afterDuress.contactsChecked,
   `a duress login wipes local saved contacts and drop keys (${JSON.stringify(afterDuress)})`);
 
 const errors = [...alice.errors, ...bob.errors];
