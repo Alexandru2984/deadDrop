@@ -9,6 +9,47 @@ SHA-256 of the client it serves. The build is reproducible, so the same commit
 yields the same binary on any machine with the same Go version — rebuild and
 compare rather than take a hash on trust.
 
+## 0.8.5 — 2026-12-01
+
+**If you run the install kit with a relay, update it** (`git pull`, then
+`docker compose up -d --build` in `install/`): its relay has never started.
+
+- Fix: **the install kit's relay never started.** The coturn image's
+  `turnserver` carries a file capability for low ports, and the kernel refuses
+  to run such a binary at all when that capability is outside the container's
+  bounding set; the kit dropped every capability. The relay restarted in a
+  loop, and nobody on the default setting, which connects through the relay,
+  could reach anyone. CI never started it, so nothing noticed; it now does,
+  and checks that a credential works. The relay still runs with no capability
+  at all.
+- **Security:** the kit passed the relay's secret on the command line, where
+  any account on the host can read it with `ps`; whoever holds it can make
+  credentials for the relay. It now goes into a private file in the
+  container's memory. The kit's relay is now coturn 4.19.2, up from 4.19.0
+  (4.19.1 fixed security issues).
+- **Security:** a guest let in through someone's pass is now signed out with
+  that person: changing the password, signing out other sessions or deleting
+  the account ends the guest sessions they started too, where before those
+  ran on until they expired.
+- **Security:** the duress password also wipes the contacts and the keys for
+  messages left offline that are saved in that browser, before the decoy
+  session shows. A decoy session has its own allowance for leaving messages,
+  so a coerced login cannot use up the real account's; deleting an account
+  drops the messages it left waiting.
+- A message left for you, once opened, is hidden again when you switch away
+  from the tab, until you tap it; links in it work, and it can be copied.
+- MP3, WAV and FLAC files lose their tags and embedded cover art before they
+  are sent, without re-encoding the sound; WebP and GIF pictures inside
+  documents are cleaned like JPEG and PNG ones already were.
+- `||text||` sends hidden text, shown with a tap. **New keys** in the unfolded
+  safety-code bar evolves the conversation's keys right away instead of at
+  the next ten-minute step. The guide can clean a file's metadata in the page
+  itself, without sending it anywhere.
+- The public instance's relay moved from Ubuntu's coturn 4.6.1, which gets no
+  security updates, to the same pinned 4.19.2 image as the kit (see
+  [`DEPLOY.md`](DEPLOY.md) §4). None of the published coturn advisories reached
+  its settings.
+
 ## 0.8.4 — 2026-11-29
 
 - The WebSocket library is updated past GO-2026-6278 (GHSA-w67g-5rqw-f597),
