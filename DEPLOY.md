@@ -120,7 +120,48 @@ SHA-256 hashes after every deploy to detect CDN HTML rewriting.
 
 ## 4. coturn (STUN/TURN)
 
-`/etc/turnserver.conf` highlights (coturn 4.6.1):
+coturn runs from the same image the install kit pins, coturn 4.19 from Docker
+Hub by digest, not from Ubuntu's `coturn` package: that one is 4.6.1 from 2023,
+in universe, with no security updates since. `/opt/deaddrop-turn/compose.yaml`:
+
+```yaml
+name: deaddrop-turn
+services:
+  turn:
+    # the digest in install/compose.yaml, which Dependabot moves forward:
+    # move this one with it
+    image: coturn/coturn:4.19.2-alpine@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01
+    container_name: deaddrop-turn
+    restart: unless-stopped
+    network_mode: host
+    user: "109:112"          # turnserver:turnserver, which may read the secret
+    entrypoint: ["/bin/sh", "-c", "exec /usr/bin/turnserver -c /etc/coturn/turnserver.conf --pidfile=/tmp/turnserver.pid"]
+    volumes:
+      - /etc/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    read_only: true
+    tmpfs: [/tmp, /var/lib/coturn]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: local
+      options: { max-size: 1m, max-file: "2" }
+```
+
+Two lines there are less obvious than they look. The image's `turnserver`
+carries a file capability for low ports, and the kernel refuses to run it at
+all ("operation not permitted") when that capability is outside the bounding
+set, so `cap_add` has to keep it there. Starting through a shell keeps it from
+going further: the shell holds no capability, `no-new-privileges` stops
+`turnserver` from gaining one, and the relay runs with none. The secret stays in
+the config file (`root:turnserver`, 0640); nothing secret is on a command line,
+which every account on the host can read.
+
+`docker compose -f /opt/deaddrop-turn/compose.yaml up -d` starts it, and Docker
+starts it again at boot. The packaged service is masked so the two can never
+both hold the port: `sudo systemctl disable --now coturn && sudo systemctl mask coturn`.
+
+`/etc/turnserver.conf` highlights:
 
 ```
 listening-port=3478
@@ -135,7 +176,6 @@ min-port=49160
 max-port=49999
 user-quota=12
 total-quota=1200
-no-cli
 no-software-attribute
 no-multicast-peers
 no-tcp-relay
@@ -157,6 +197,7 @@ denied-peer-ip=::1
 denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff
+denied-peer-ip=64:ff9b:1::-64:ff9b:1:ffff:ffff:ffff:ffff:ffff
 denied-peer-ip=100::-100::ffff:ffff:ffff:ffff
 denied-peer-ip=2001:db8::-2001:db8:ffff:ffff:ffff:ffff:ffff:ffff
 denied-peer-ip=ff00::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
@@ -166,18 +207,22 @@ log-file=/dev/null
 simple-log
 stale-nonce=600
 no-tls
-no-dtls
-no-tlsv1
-no-tlsv1_1
 no-rfc5780
-no-stun-backward-compatibility
 response-origin-only-with-rfc5780
 ```
 
-Three lines that look right and are not, each found by testing:
+coturn 4.19 no longer knows `no-dtls`, `no-tlsv1`, `no-tlsv1_1` and
+`no-stun-backward-compatibility` ("Bad configuration format"), and calls `no-cli`
+deprecated: the console, DTLS without a certificate and the old STUN are all off
+by default now. They came out of this file when the relay moved to 4.19.
+
+Three lines that look right and are not, each found by testing (on 4.6.1, but
+there is nothing to gain from them on 4.19 either):
 
 - **`denied-peer-ip=::`** denies *every* IPv4 peer on 4.6.1, and so does an
-  IPv4-mapped range (`::ffff:0.0.0.0-…`). Every relay fails with 403.
+  IPv4-mapped range (`::ffff:0.0.0.0-…`). Every relay fails with 403. A peer
+  given as `::ffff:127.0.0.1` is refused anyway: the relay is IPv4-only, so an
+  IPv6 peer gets 440 (address family mismatch).
 - **`denied-peer-ip=<PUBLIC_IP>`** looks like sound SSRF hygiene, but with
   "hide IP" on both peers relay through this server, so each relay sends to the
   other relay on that address. Denying it breaks every relay-only session.
@@ -191,9 +236,6 @@ The relay range is 840 ports. One two-person session can hold well over a
 dozen relay sockets (one per candidate, per peer, while ICE settles); the
 former 41-port range ran out with three or four conversations at once.
 
-Enable in `/etc/default/coturn` (`TURNSERVER_ENABLED=1`), then
-`sudo systemctl enable --now coturn`.
-
 Firewall: open `3478/udp`, `3478/tcp`, and the relay range `49160:49999/udp`.
 
 Verify a credential actually relays. Use a fresh username each run: allocations
@@ -203,13 +245,16 @@ reports quota and socket errors that look like policy failures.
 ```bash
 SECRET=$(sudo grep '^static-auth-secret=' /etc/turnserver.conf | cut -d= -f2)
 U="$(( $(date +%s) + 600 )):check$RANDOM"
-P=$(printf '%s' "$U" | openssl dgst -sha1 -hmac "$SECRET" -binary | base64)
-turnutils_uclient -y -u "$U" -w "$P" -p 3478 -n 5 <PUBLIC_IP>            # expect 0 lost packets
-turnutils_uclient -u "$U" -w "$P" -p 3478 -n 1 -e 10.0.0.1 <PUBLIC_IP>   # expect 403 Forbidden IP
+P=$(printf '%s' "$U" | openssl dgst -sha1 -hmac "$SECRET" -binary | base64); unset SECRET
+uclient() { docker run --rm --network host --entrypoint turnutils_uclient \
+  "$(docker inspect -f '{{.Config.Image}}' deaddrop-turn)" "$@"; }
+uclient -y -u "$U" -w "$P" -p 3478 -n 5 <PUBLIC_IP>            # expect 0 lost packets
+uclient -u "$U" -w "$P" -p 3478 -n 1 -e 10.0.0.1 <PUBLIC_IP>   # expect error 403
 ```
 
-Logs: journald keeps seven days (`/etc/systemd/journald.conf.d/retention.conf`,
-`MaxRetentionSec=7day`). coturn itself writes nothing.
+Logs: coturn itself writes nothing, and `docker logs deaddrop-turn` stays empty
+after it starts. journald keeps seven days for everything else
+(`/etc/systemd/journald.conf.d/retention.conf`, `MaxRetentionSec=7day`).
 
 TURN over TLS (`turns:` on 5349) is not enabled: it needs a hostname that
 resolves straight to this machine rather than through Cloudflare, plus a
