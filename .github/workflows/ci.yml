@@ -315,6 +315,34 @@ jobs:
           test "$(docker inspect --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}' deaddrop-app-1)" = "65532:65532 true"
           test -z "$(docker inspect --format '{{json .NetworkSettings.Ports}}' deaddrop-app-1 | tr -d '{}null')"
 
+      # Without a relay nobody on the default settings connects at all, and the
+      # kit's once could not start: the image's binary carries a file
+      # capability the kit had dropped, so the kernel refused to run it. Nothing
+      # noticed, because nothing here ever started it.
+      - name: The relay starts and authenticates
+        working-directory: install
+        run: |
+          openssl rand -hex 24 > secret.txt
+          printf '%s\n' "TURN_SECRET=$(cat secret.txt)" PUBLIC_IP=127.0.0.1 >> .env
+          docker compose --profile turn up -d turn
+          sleep 4
+          test "$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' deaddrop-turn-1)" = "running 0"
+          pid=$(docker inspect --format '{{.State.Pid}}' deaddrop-turn-1)
+          grep -q '^CapEff:[[:space:]]*0*$' "/proc/$pid/status"
+          # Any account on the host can read a command line; the secret must be on none.
+          test -z "$(grep -lsaFf secret.txt /proc/[0-9]*/cmdline)"
+          image=$(docker inspect --format '{{.Config.Image}}' deaddrop-turn-1)
+          user="$(( $(date +%s) + 600 )):ci"
+          pass=$(printf '%s' "$user" | openssl dgst -sha1 -hmac "$(cat secret.txt)" -binary | base64)
+          uclient() {
+            timeout 30 docker run --rm --network host --entrypoint turnutils_uclient "$image" \
+              -p 3478 -n 1 -e 10.0.0.1 "$@" 127.0.0.1 2>&1 || true
+          }
+          # A good credential gets an allocation, and then a private peer is refused;
+          # a bad one gets no allocation at all.
+          uclient -u "$user" -w "$pass" | grep -q 'error 403'
+          uclient -u "$user" -w wrong | grep -q 'Cannot complete Allocation'
+
       - name: Mint invites
         id: invites
         working-directory: install
