@@ -78,7 +78,7 @@ services:
   # directly, on many UDP ports, so it uses the host's network.
   turn:
     profiles: [turn]
-    image: coturn/coturn:4.19.0-alpine@sha256:4e3e84aea0ed53ff2cb059ff5c8f48725c03646a6eec5ff2771c3fc12c46c8f5
+    image: coturn/coturn:4.19.2-alpine@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01
     restart: unless-stopped
     network_mode: host
     environment:
