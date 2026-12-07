@@ -19,6 +19,7 @@ import { VerifyMethods } from './app-verify.js';
 import { FileMethods } from './app-files.js';
 import { CallMethods } from './app-calls.js';
 import { DropMethods } from './app-drops.js';
+import { bindSafetyPractice } from './practice.js';
 
 class DeadDrop {
   constructor() {
@@ -65,6 +66,7 @@ class DeadDrop {
 
     this._bindDOM();
     this._bindEvents();
+    bindSafetyPractice();
     this._initMsgManager();
     applyI18n();
     this._loadConfig();
