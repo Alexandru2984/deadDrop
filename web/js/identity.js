@@ -214,13 +214,18 @@ export async function listContacts() {
 }
 
 export async function forgetContact(fp) {
+  let db;
   try {
-    await withStore(TRUST_STORE, 'readwrite', (store) => store.delete(fp));
+    db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction([TRUST_STORE, DROP_STORE], 'readwrite');
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      tx.objectStore(TRUST_STORE).delete(fp);
+      tx.objectStore(DROP_STORE).delete(fp);
+    });
   } catch { /* already gone */ }
-  // Whatever could be left for them, or collected from them, goes too.
-  try {
-    await withStore(DROP_STORE, 'readwrite', (store) => store.delete(fp));
-  } catch { /* already gone */ }
+  finally { db?.close(); }
 }
 
 /* ── Drop boxes ── */

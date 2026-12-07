@@ -2281,14 +2281,16 @@ class DeadDrop {
    * browser presents nothing that outlives a session.
    */
   async _setContactsEnabled(enabled) {
+    const work = this._workScope();
     const generation = this._identityGeneration = (this._identityGeneration || 0) + 1;
-    const current = () => !this._wiping && this._identityGeneration === generation;
+    const current = () => work.current() && this._identityGeneration === generation;
     if (enabled) {
       try {
         const identity = await ensureIdentity({ isCurrent: current });
         if (!current()) return;
         this.identity = identity;
       } catch {
+        if (!current()) return;
         this.el.contactsToggle.checked = false;
         this._renderContacts();
         return;
@@ -2298,17 +2300,22 @@ class DeadDrop {
         this.el.contactsToggle.checked = true;
         return;
       }
-      await clearIdentity().catch(() => {});
       this.identity = null;
+      this._stopDrops(true);
+      this.el.contactsToggle.disabled = true;
+      await clearIdentity();
+      this.el.contactsToggle.disabled = false;
+      if (!current()) return;
     }
     this._renderContacts();
     this._refreshDrops();
   }
 
   async _restoreIdentity() {
+    const work = this._workScope();
     const generation = this._identityGeneration;
     const identity = await loadIdentity().catch(() => null);
-    if (this._wiping || this._identityGeneration !== generation) return;
+    if (!work.current() || this._identityGeneration !== generation) return;
     this.identity = identity;
     this.el.contactsToggle.checked = !!this.identity;
     this._renderContacts();

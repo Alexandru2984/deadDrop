@@ -56,11 +56,15 @@ export class DropMethods {
     clearTimeout(this._dropTimer);
     this._dropTimer = null;
     this._dropGeneration = (this._dropGeneration || 0) + 1;
+    this._dropPane?.abort();
+    this._dropPane = null;
+    this.el.dropsSend.disabled = false;
+    this.el.dropsStatus.textContent = '';
+    this.el.dropsStatus.classList.add('hidden');
     if (clear) {
       // Leaving for sign-in: what was opened here goes with the session.
       for (const card of this.el.dropsInbox?.querySelectorAll('.drop-opened') || []) {
-        clearInterval(card._timer);
-        for (const text of card.querySelectorAll('.drop-text')) text.textContent = '';
+        card._remove?.();
       }
       this.el.dropsInbox.replaceChildren();
       this.el.dropsInbox.classList.add('hidden');
@@ -68,6 +72,16 @@ export class DropMethods {
       this.el.dropsText.value = '';
       this._dropsOpened?.clear();
     }
+  }
+
+  _dropWork() {
+    this._dropPane ||= new AbortController();
+    const signal = this._dropPane.signal;
+    const current = () => !signal.aborted && !this._wiping && !!this.identity
+      && !this.el.landing.classList.contains('hidden');
+    return { signal, current, check: () => {
+      if (!current()) throw new DOMException('Operation cancelled', 'AbortError');
+    } };
   }
 
   _sweepDrops() {
@@ -90,12 +104,12 @@ export class DropMethods {
   async _refreshDrops() {
     clearTimeout(this._dropTimer);
     const generation = this._dropGeneration = (this._dropGeneration || 0) + 1;
-    const current = () => !this._wiping && this._dropGeneration === generation
-      && !this.el.landing.classList.contains('hidden');
     if (!this.identity || this.guest || !this.username) {
       this._stopDrops(true);
       return;
     }
+    const work = this._dropWork();
+    const current = () => work.current() && this._dropGeneration === generation;
     const [contacts, records] = await Promise.all([
       listContacts().catch(() => []), listDropRecords().catch(() => []),
     ]);
@@ -120,7 +134,7 @@ export class DropMethods {
     for (let i = 0; i < wanted.length; i += 128) {
       const batch = wanted.slice(i, i + 128);
       try {
-        const res = await this._postJSON('/api/drop/check', { ids: batch.map((w) => w.name.id) });
+        const res = await this._postJSON('/api/drop/check', { ids: batch.map((w) => w.name.id) }, work);
         if (!res.ok) break;
         for (const id of res.data.present || []) present.add(id);
       } catch { break; }
@@ -133,10 +147,10 @@ export class DropMethods {
 
   _renderWaitingDrops(waiting, labels) {
     const box = this.el.dropsInbox;
-    // Messages already opened stay; notices are redrawn from what is waiting.
-    for (const node of box.querySelectorAll('.drop-waiting')) node.remove();
+    const existing = new Map([...box.querySelectorAll('.drop-waiting')].map((row) => [row.dataset.drop, row]));
     for (const { fp, name } of waiting) {
       if (this._dropsOpened?.has(name.id)) continue;
+      if (existing.delete(name.id)) continue;
       const open = h('button', { class: 'btn btn-sm primary', type: 'button', 'data-i18n': 'drops.open', text: t('drops.open') });
       const row = h('div', { class: 'drop-waiting', 'data-drop': name.id },
         h('span', { class: 'drop-from', text: t('drops.waiting').replace('{name}', labels.get(fp)) }),
@@ -144,35 +158,44 @@ export class DropMethods {
       open.addEventListener('click', () => this._collectDrop(fp, name, labels.get(fp), row));
       box.append(row);
     }
+    for (const row of existing.values()) {
+      if (!row.querySelector('button').disabled) row.remove();
+    }
     box.classList.toggle('hidden', box.childElementCount === 0);
   }
 
   /** Collect a box — which removes it from the server — and show what it says. */
   async _collectDrop(fp, name, label, row) {
-    row.querySelector('button').disabled = true;
+    const work = this._dropWork();
+    const button = row.querySelector('button');
+    if (!work.current() || button.disabled) return;
+    button.disabled = true;
     try {
-      const res = await this._postJSON('/api/drop/collect', { id: name.id });
+      const res = await this._postJSON('/api/drop/collect', { id: name.id }, work);
       if (!res.ok) {
-        row.remove();
-        if (res.status === 404) this._renderDropNote(t('drops.gone'));
+        if (res.status === 404) row.remove();
+        this._renderDropNote(t(res.status === 404 ? 'drops.gone' : 'err.connection'));
         return;
       }
       const message = await withDropRecords(async () => {
+        work.check();
         const opened = await openDrop(await loadDropRecord(fp), name, res.data.box, res.data.iv);
-        await saveDropRecord(fp, opened.record);
+        await saveDropRecord(fp, opened.record, { isCurrent: work.current });
         return opened.message;
       });
+      if (!work.current() || !row.isConnected) return;
       (this._dropsOpened ||= new Set()).add(name.id);
       row.replaceWith(this._renderOpenedDrop(label, message));
     } catch {
-      row.remove();
-      this._renderDropNote(t('drops.unreadable'));
+      if (work.current()) this._renderDropNote(t('drops.unreadable'));
+    } finally {
+      button.disabled = false;
+      if (work.current()) this.el.dropsInbox.classList.toggle('hidden', this.el.dropsInbox.childElementCount === 0);
     }
-    this.el.dropsInbox.classList.toggle('hidden', this.el.dropsInbox.childElementCount === 0);
   }
 
-  _renderOpenedDrop(label, message) {
-    const text = h('p', { class: 'drop-text' }, ...linkify(message.text));
+  _renderOpenedDrop(label, { text: content, readTtl }) {
+    const text = h('p', { class: 'drop-text' }, ...linkify(content));
     const close = h('button', { class: 'btn btn-sm', type: 'button', 'data-i18n': 'drops.close', text: t('drops.close') });
     const copy = h('button', {
       class: 'btn btn-sm drop-copy', type: 'button',
@@ -182,9 +205,11 @@ export class DropMethods {
     const card = h('div', { class: 'drop-opened', role: 'article' },
       h('div', { class: 'drop-from', text: t('drops.from').replace('{name}', label) }),
       text);
+    card.classList.toggle('concealed', document.hidden || !document.hasFocus());
     card.addEventListener('click', () => card.classList.remove('concealed'));
     const remove = () => {
       clearInterval(card._timer);
+      content = '';
       text.textContent = '';
       card.remove();
       this.el.dropsInbox.classList.toggle('hidden', this.el.dropsInbox.childElementCount === 0);
@@ -193,12 +218,18 @@ export class DropMethods {
     close.addEventListener('click', (e) => { e.stopPropagation(); remove(); });
     copy.addEventListener('click', async (e) => {
       e.stopPropagation();
-      if (await this._copySecret?.(message.text)) {
+      if (!content || card.classList.contains('concealed')) return;
+      try {
+        await this._copySecret(content);
         copy.textContent = '✓';
         setTimeout(() => { copy.textContent = '📋'; }, 1500);
+      } catch {
+        if (!card.isConnected) return;
+        window.getSelection()?.selectAllChildren(text);
+        this._renderDropNote(t('share.copyFailed'));
       }
     });
-    const ttl = DROP_READ_TTLS.has(message.readTtl) ? message.readTtl : 0;
+    const ttl = DROP_READ_TTLS.has(readTtl) ? readTtl : 0;
     if (ttl) {
       const left = h('span', { class: 'drop-countdown', text: `${ttl}s` });
       const until = Date.now() + ttl * 1000;
@@ -227,10 +258,13 @@ export class DropMethods {
 
   /** Leave a message in a saved contact's inbox. */
   async _leaveDrop() {
+    const work = this._dropWork();
     const fp = this.el.dropsTo.value;
     const text = this.el.dropsText.value;
-    const say = (key, ok = false, name = '') => this._accountMsg(this.el.dropsStatus, t(key).replace('{name}', name), ok);
-    if (!fp || !text.trim() || this.guest) return;
+    const say = (key, ok = false, name = '') => {
+      if (work.current()) this._accountMsg(this.el.dropsStatus, t(key).replace('{name}', name), ok);
+    };
+    if (!work.current() || this.el.dropsSend.disabled || !fp || !text.trim() || this.guest) return;
     if (text.length > MAX_DROP_TEXT) { say('drops.tooLong'); return; }
     const ttl = Number.parseInt(this.el.dropsExpiry.value, 10);
     const readTtl = Number.parseInt(this.el.dropsRead.value, 10);
@@ -243,15 +277,17 @@ export class DropMethods {
       await withDropRecords(async () => {
         let record = await loadDropRecord(fp);
         for (let attempt = 0; attempt < 2; attempt++) {
+          work.check();
           const sealed = await sealDrop(record, { text, readTtl });
-          const res = await this._postJSON('/api/drop', { id: sealed.id, box: sealed.box, iv: sealed.iv, ttl });
+          const res = await this._postJSON('/api/drop', { id: sealed.id, box: sealed.box, iv: sealed.iv, ttl }, work);
           if (res.ok || res.status === 409) {
             // Taken, or a box already sits under that name: either way that
             // name is used, and the next message goes under the next one.
             record = sealed.advance();
-            await saveDropRecord(fp, record);
+            await saveDropRecord(fp, record, { isCurrent: work.current });
+            work.check();
             if (res.ok) {
-              this.el.dropsText.value = '';
+              if (this.el.dropsText.value === text) this.el.dropsText.value = '';
               say(`drops.left.${ttl}`, true, name);
               return;
             }
@@ -265,7 +301,7 @@ export class DropMethods {
     } catch {
       say('drops.failed');
     } finally {
-      this.el.dropsSend.disabled = false;
+      if (work.current()) this.el.dropsSend.disabled = false;
     }
   }
 }
