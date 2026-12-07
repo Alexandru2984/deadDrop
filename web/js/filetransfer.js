@@ -99,6 +99,20 @@ export function safeFileMeta(meta) {
   return { fileName, fileType, fileSize };
 }
 
+// These declared types and extensions can carry code or launch another
+// application. This is a consent prompt based on metadata, not content scanning.
+const filesWithActiveTypes = new Set([
+  'text/html', 'application/xhtml+xml', 'image/svg+xml', 'text/javascript',
+  'application/javascript', 'application/x-sh', 'application/x-msdownload', 'application/x-msi',
+]);
+const filesWithActiveExtensions = /\.(?:apk|app|bash|bat|cmd|com|command|desktop|dmg|docm|exe|hta|html?|iso|jar|js|lnk|mjs|msi|pkg|pptm|ps1|reg|scr|sh|svgz?|url|vbs|xlsm)$/i;
+
+export function fileNeedsConsent(meta) {
+  const name = safeFileMeta(meta)?.fileName.replace(/[.\s]+$/g, '') ?? '';
+  const type = String(meta?.fileType ?? '').split(';', 1)[0].trim().toLowerCase();
+  return filesWithActiveExtensions.test(name) || filesWithActiveTypes.has(type);
+}
+
 /**
  * The size in the encrypted metadata must be the size that was offered, which
  * is what the receiver budgets for and what the parts are counted against. A
@@ -154,14 +168,15 @@ export class FileTransferManager {
     const parts = partsFor(size);
 
     try {
-      const meta = await cryptoLayer.encrypt(JSON.stringify({
+      const description = {
         fileName: String(file.name || 'file').slice(0, 180),
         fileType: String(file.type || 'application/octet-stream').slice(0, 100),
         fileSize: size,
-      }));
+      };
+      const meta = await cryptoLayer.encrypt(JSON.stringify(description));
       if (transfer.aborted) return false;
 
-      const asks = size > AUTO_ACCEPT_SIZE;
+      const asks = size > AUTO_ACCEPT_SIZE || fileNeedsConsent(description);
       const answered = new Promise((resolve) => {
         transfer.answer = resolve;
         transfer.timer = setTimeout(() => resolve(false), asks ? OFFER_TTL : AUTO_ANSWER_WAIT);

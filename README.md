@@ -181,6 +181,9 @@ calls, or total volume. Optional cover packets are occasional randomized decoys
   asked after it and collected it; who left it is held in memory only, to cap
   an account at 50 waiting boxes. Once opened, a message is shown until closed
   or for 30 seconds or 5 minutes, and is not kept anywhere.
+- File offers for executable, script and macro-enabled types ask the
+  recipient before any file bytes are sent, including small attachments.
+  The check uses the declared media type and file extension.
 - Saved identities, contacts and offline keys are scoped to one account in
   this browser. Reusing the same username after deleting the account starts
   with fresh local storage. Older browser records with no account binding

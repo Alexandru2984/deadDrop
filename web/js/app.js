@@ -7,7 +7,7 @@
 import { CryptoLayer } from './crypto.js';
 import { PeerConnection } from './peer.js';
 import { MessageManager } from './messages.js';
-import { FileTransferManager, MAX_FILE_SIZE, AUTO_ACCEPT_SIZE, assertFileSizeBinding, safeFileMeta } from './filetransfer.js';
+import { FileTransferManager, MAX_FILE_SIZE, AUTO_ACCEPT_SIZE, assertFileSizeBinding, safeFileMeta, fileNeedsConsent } from './filetransfer.js';
 import { clearIdentities, normalizeContactLabel } from './identity.js';
 import { t, applyI18n, setLang, getLang } from './i18n.js';
 import { sanitizeIceConfig } from './util.js';
@@ -1501,13 +1501,14 @@ class DeadDrop {
 
   /**
    * A peer offers a file. Its name and size are read first; a file up to the
-   * old 25 MB limit is taken at once, as it always was, and anything larger
-   * waits for this person to accept it.
+   * old 25 MB limit is taken at once unless its type or extension can launch
+   * active content. Large files and those types wait for the recipient.
    */
   async _onFileOffer(offer, s, peerId) {
     const generation = this._signalGeneration;
     const current = () => !this._wiping && this._signalGeneration === generation && this.peers.get(peerId) === s;
     let meta;
+    let active;
     try {
       const metaJson = await s.crypto.decrypt(offer.meta.ciphertext, offer.meta.iv, offer.meta.epoch);
       if (!current()) return;
@@ -1515,6 +1516,7 @@ class DeadDrop {
       assertFileSizeBinding(rawMeta?.fileSize, offer.size);
       meta = this._sanitizeFileMeta(rawMeta);
       if (!meta) throw new Error('Invalid file metadata');
+      active = fileNeedsConsent(rawMeta);
     } catch (err) {
       if (!current()) return;
       console.error('File offer refused:', err.message);
@@ -1523,8 +1525,8 @@ class DeadDrop {
       this._renderSystem(t('err.fileDecrypt'));
       return;
     }
-    if (offer.ask) {
-      this._renderFileOffer(offer.id, meta, s, peerId);
+    if (offer.ask || active) {
+      this._renderFileOffer(offer.id, meta, s, peerId, active);
       return;
     }
     this._acceptFile(offer.id, meta, s, peerId, null);
@@ -1697,10 +1699,10 @@ class DeadDrop {
   }
 
   /**
-   * A file too large to take unasked: what it is, from whom, and the choice.
+   * A file that needs consent: what it is, from whom, and the choice.
    * Nothing of it is sent until this side accepts.
    */
-  _renderFileOffer(id, meta, s, peerId) {
+  _renderFileOffer(id, meta, s, peerId, active) {
     const key = this._messageKey(peerId, id);
     const el = h('div', { class: 'msg theirs file-msg file-offer', id: this._domMessageId(key) });
     const accept = h('button', {
@@ -1720,13 +1722,14 @@ class DeadDrop {
       if (!this.fileMgr.decline(peerId, id)) return;
       if (this.peers.get(peerId) === s) this._sendBestEffort(s.conn, { type: 'file-refuse', id });
     });
+    const note = active ? 'file.activeOffer' : 'file.offerNote';
     appendPresent(el,
       this._senderTag(false, s),
       h('div', { class: 'file-details' },
         h('span', { class: 'file-icon', 'aria-hidden': 'true', text: '📦' }),
         this._fileName(meta.fileName),
         h('span', { class: 'file-size', text: this._fmtSize(meta.fileSize) })),
-      h('p', { class: 'file-offer-note', 'data-i18n': 'file.offerNote', text: t('file.offerNote') }),
+      h('p', { class: 'file-offer-note', 'data-i18n': note, text: t(note) }),
       h('div', { class: 'file-offer-actions' }, accept, refuse),
     );
     this._applySenderColor(el, s);

@@ -554,6 +554,15 @@ ok(received && sentFile && received.size === sentFile.size,
 ok(received && received.href && received.href.startsWith('blob:'),
   'the download link points at a locally created blob, not the network');
 
+await alice.sendFile('consent-example.cmd', 'A plain-text fixture for the file consent test.');
+ok(await waitFor(() => bob.eval(`!!document.querySelector('.file-offer [data-i18n="file.activeOffer"]')`)),
+  'an executable-looking attachment asks for consent even if it is small');
+ok(!(await bob.receivedFiles()).some((file) => file.name === 'consent-example.cmd'),
+  'no download is created before consent');
+await bob.eval(`document.querySelector('.file-decline').click(); true`);
+ok(await waitFor(() => alice.eval(`!document.querySelector('.file-sending')`)),
+  'declining the offer stops the sender');
+
 // An image that decodes to its original dimensions could not have survived a
 // corrupted chunk, a short read, or a mis-sliced reassembly.
 const pngBytes = await alice.sendGeneratedImage(64, 48);
