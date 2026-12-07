@@ -11,7 +11,7 @@ import { FileTransferManager, MAX_FILE_SIZE, AUTO_ACCEPT_SIZE, assertFileSizeBin
 import { clearIdentities } from './identity.js';
 import { t, applyI18n, setLang, getLang } from './i18n.js';
 import { sanitizeIceConfig } from './util.js';
-import { checkSupport } from './support.js';
+import { checkSupport, probeSignaling, probeRelay } from './support.js';
 import { getPref, setPref, clearPrefs, applyTheme } from './prefs.js';
 import { scrubber, ROOM_CODE_RE, MESSAGE_ID_RE, PEER_ID_RE, MAX_TEXT_LEN, MAX_RENDERED_NODES, MAX_REMOTE_PEERS, SIGNAL_WINDOW_MS, MAX_SIGNAL_MESSAGES_PER_WINDOW, MAX_SIGNAL_BYTES_PER_WINDOW, ALLOWED_TTLS, appendPresent, h, serverMessage, roomCodeFrom, signOutOwed, setSignOutOwed } from './app-shared.js';
 import { AuthMethods } from './app-auth.js';
@@ -167,6 +167,9 @@ class DeadDrop {
       messages:    $('#messages'),
       msgInput:    $('#msg-input'),
       landingError: $('#landing-error'),
+      connectionCheck: $('#connection-check'),
+      connectionCheckRun: $('#connection-check-run'),
+      connectionCheckResults: $('#connection-check-results'),
       authInvited: $('#auth-invited'),
       dropsInbox: $('#drops-inbox'),
       dropsRefresh: $('#drops-refresh'),
@@ -247,7 +250,14 @@ class DeadDrop {
     this.el.guestJoinBtn.addEventListener('click', () => this._joinAsGuest());
     this.el.dropsSend.addEventListener('click', () => this._leaveDrop());
     this.el.dropsRefresh.addEventListener('click', () => this._refreshDrops({ manual: true }));
-    window.addEventListener('online', () => { if (signOutOwed()) this._retrySignOut(0); });
+    window.addEventListener('online', () => {
+      if (signOutOwed()) this._retrySignOut(0);
+      if (this.roomCode && !this.ws && this.peers.size === 0) this._scheduleRejoin(200);
+    });
+    this.el.connectionCheckRun.addEventListener('click', () => this._runConnectionCheck());
+    this.el.connectionCheck.addEventListener('toggle', () => {
+      if (!this.el.connectionCheck.open) this._connectionProbe?.abort();
+    });
     if (typeof BroadcastChannel === 'function') {
       this._sessionChannel = new BroadcastChannel('deaddrop-session');
       this._sessionChannel.addEventListener('message', (event) => this._sharedSessionChanged(event.data));
@@ -458,7 +468,10 @@ class DeadDrop {
 
   _showPage(name) {
     document.querySelector('#boot')?.classList.add('hidden');
-    if (name !== 'landing') this._stopDrops(name !== 'chat');
+    if (name !== 'landing') {
+      this._stopDrops(name !== 'chat');
+      this._connectionProbe?.abort();
+    }
     this.el.auth.classList.add('hidden');
     this.el.landing.classList.add('hidden');
     this.el.chatWrap.classList.add('hidden');
@@ -790,6 +803,46 @@ class DeadDrop {
   }
 
   /* ── Signaling (WebSocket → signaling server) ── */
+
+  async _runConnectionCheck() {
+    if (this._connectionProbe || this.el.landing.classList.contains('hidden')) return;
+    const work = this._workScope();
+    const controller = new AbortController();
+    this._connectionProbe = controller;
+    const stop = () => controller.abort();
+    const timeout = setTimeout(stop, 9000);
+    work.signal.addEventListener('abort', stop, { once: true });
+    const { connectionCheckRun: button, connectionCheckResults: results } = this.el;
+    button.disabled = true;
+    const status = (key) => h('li', { 'data-i18n': key, text: t(key) });
+    results.replaceChildren(status('diag.browserOK'), status('diag.running'));
+    try {
+      const { signal } = controller;
+      const [signaling, relay] = await Promise.all([
+        probeSignaling(signal, (id) => this._validPeerID(id)).catch(() => false),
+        this._checkRelay(signal).catch(() => 'diag.relayFailed'),
+      ]);
+      if (work.current() && this.el.connectionCheck.open && !this.el.landing.classList.contains('hidden')) {
+        results.replaceChildren(status('diag.browserOK'), status(signaling ? 'diag.signalOK' : 'diag.signalFailed'), status(relay));
+      }
+    } finally {
+      clearTimeout(timeout);
+      work.signal.removeEventListener('abort', stop);
+      this._connectionProbe = null;
+      button.disabled = false;
+    }
+  }
+
+  async _checkRelay(signal) {
+    const res = await fetch('/api/turn', { signal });
+    if (!res.ok) return 'diag.relayFailed';
+    const raw = await res.text();
+    if (raw.length > 32 * 1024) return 'diag.relayFailed';
+    const { iceServers } = sanitizeIceConfig(JSON.parse(raw));
+    const relay = iceServers.filter((entry) => entry.username);
+    if (!relay.length) return 'diag.relayMissing';
+    return await probeRelay(signal, relay) ? 'diag.relayOK' : 'diag.relayFailed';
+  }
 
   _connectSignaling() {
     const work = this._workScope();
@@ -2228,6 +2281,7 @@ class DeadDrop {
     this.iceConfig = { iceServers: [] };
     this._iceExpiresAt = 0;
     this.el.messages.replaceChildren();
+    this.el.connectionCheckResults.replaceChildren();
     this._scrolledAway = false;
     this._followingEnd = true;
     this.el.jumpNew.classList.add('hidden');

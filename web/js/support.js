@@ -156,3 +156,50 @@ export async function checkSupport() {
     .map((check) => ({ id: check.id, label: check.label, why: check.why }));
   return { ok: missing.length === 0, missing, degraded };
 }
+
+export async function probeSignaling(signal, validID) {
+  if (signal.aborted) return false;
+  const url = new URL('/ws', location.origin);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(url);
+  let stop;
+  try {
+    return await new Promise((resolve) => {
+      stop = () => resolve(false);
+      signal.addEventListener('abort', stop, { once: true });
+      socket.onerror = stop;
+      socket.onclose = stop;
+      socket.onmessage = ({ data }) => {
+        if (typeof data !== 'string' || data.length > 1024) { stop(); return; }
+        try {
+          const message = JSON.parse(data);
+          resolve(message?.type === 'welcome' && validID(message.peerId));
+        } catch { stop(); }
+      };
+    });
+  } finally {
+    signal.removeEventListener('abort', stop);
+    socket.close();
+  }
+}
+
+export async function probeRelay(signal, iceServers) {
+  if (signal.aborted) return false;
+  const pc = new RTCPeerConnection({ iceServers, iceTransportPolicy: 'relay' });
+  let stop;
+  try {
+    return await new Promise((resolve) => {
+      stop = () => resolve(false);
+      signal.addEventListener('abort', stop, { once: true });
+      pc.onicecandidate = ({ candidate }) => {
+        if (!candidate) stop();
+        else if (candidate.type === 'relay' || /\btyp relay\b/.test(candidate.candidate)) resolve(true);
+      };
+      pc.createDataChannel('relay-check');
+      pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch(stop);
+    });
+  } finally {
+    signal.removeEventListener('abort', stop);
+    pc.close();
+  }
+}

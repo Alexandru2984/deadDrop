@@ -323,6 +323,18 @@ const landed = await waitFor(async () => sessionEval(
 ).catch(() => false), { timeout: 20000 });
 ok(landed, 'registration completes and the landing page renders');
 
+await sessionEval(`
+  document.querySelector('#connection-check').open = true;
+  document.querySelector('#connection-check-run').click(); true
+`);
+ok(await waitFor(() => sessionEval(`(() => {
+    const outcome = [...document.querySelectorAll('#connection-check-results li')].map((row) => row.dataset.i18n);
+    return outcome.join(',') === 'diag.browserOK,diag.signalOK,diag.relayMissing'
+      && document.querySelector('#chat-wrap').classList.contains('hidden');
+  })()`)),
+  'connection check reports browser, signaling and absent relay independently without joining a room');
+await sessionEval(`document.querySelector('#connection-check').open = false; true`);
+
 // The account panel is where the new current-password field lives.
 await sessionEval(`document.querySelector('#settings-btn').click(); true`);
 const panel = await sessionEval(`
@@ -822,6 +834,7 @@ ok(extractable === false, 'the stored private key is non-extractable');
  */
 const VIEWPORTS = [
   { name: 'iPhone SE', width: 375, height: 667 },
+  { name: 'compact phone', width: 320, height: 568 },
   { name: 'small Android', width: 360, height: 740 },
   { name: 'iPhone Pro Max', width: 430, height: 932 },
 ];
