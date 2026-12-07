@@ -8,6 +8,8 @@
 .doc ul { margin: 8px 0 8px 20px; }
 .doc ol { margin: 8px 0 8px 22px; }
 .doc .entry-link { display: inline-flex; min-height: 44px; align-items: center; white-space: normal; }
+.entry-nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.entry-nav a { display: inline-flex; min-height: 44px; align-items: center; }
 .doc li { margin: 4px 0; }
 .doc .lead { color: var(--dim); margin-bottom: 8px; }
 .doc a { color: var(--accent); }
