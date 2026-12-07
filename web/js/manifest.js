@@ -43,6 +43,7 @@ export const REQUIRED_INTEGRITY_PATHS = Object.freeze([
   'js/messages.js',
   'js/pdfscrub.js',
   'js/peer.js',
+  'js/practice.js',
   'js/prefs.js',
   'js/scrub.js',
   'js/srp.js',
