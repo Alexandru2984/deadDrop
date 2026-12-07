@@ -441,6 +441,7 @@ func main() {
 	// Guests: an account in a room mints a one-time pass for it; whoever
 	// presents the pass gets a session good for that room and nothing else.
 	mux.HandleFunc("/api/guest", middleware.RequireSameOrigin(perAccount(guestRL, authH.GuestPass(signaling.ValidateRoomCode))))
+	mux.HandleFunc("/api/guest/revoke", middleware.RequireSameOrigin(perAccount(guestRL, authH.GuestWithdraw)))
 	mux.HandleFunc("/api/guest/redeem", authRL.Wrap(middleware.RequireSameOrigin(authH.GuestRedeem)))
 
 	// Ephemeral TURN/STUN credentials (auth required; never exposes the secret).

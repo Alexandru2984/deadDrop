@@ -672,6 +672,7 @@ ok(shareRendered === 'ok', 'the share-link row renders through the DOM builder')
 // Switching language turns the invitation too. It was drawn once, in the
 // language of the moment, and stayed in it — a Romanian button in an English
 // screen after switching back.
+await sessionEval(`document.querySelector('.share-qr-details summary').click(); true`);
 await waitFor(() => sessionEval(`!!document.querySelector('.share-link .share-qr')`), { timeout: 10000 });
 const shareLangs = await sessionEval(`(() => {
   const read = () => document.querySelector('.copy-link-btn').textContent

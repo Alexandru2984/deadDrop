@@ -107,6 +107,43 @@ func TestGuestPassAdmitsOnePersonToOneRoom(t *testing.T) {
 	}
 }
 
+func TestGuestLinkReplacementAndWithdrawalBelongToIssuingSession(t *testing.T) {
+	h := newTestHandler(t)
+	owner := createTestSession(t, h, "alice", false)
+	other := createTestSession(t, h, "alice", false)
+	pass := passFrom(t, mintGuestPass(t, h, owner, testRoom))
+
+	revoke := func(session, token string) int {
+		body, _ := json.Marshal(guestRedeemReq{Token: token})
+		w := httptest.NewRecorder()
+		h.GuestWithdraw(w, withSession(httptest.NewRequest(http.MethodPost, "/api/guest/revoke", bytes.NewReader(body)), session))
+		return w.Code
+	}
+	if status := revoke(other, pass); status != http.StatusNoContent {
+		t.Fatalf("withdrawal revealed pass ownership: %d", status)
+	}
+	h.guests.mu.Lock()
+	_, stillPresent := h.guests.m[tokenKey(pass)]
+	h.guests.mu.Unlock()
+	if !stillPresent {
+		t.Fatal("a different session withdrew the pass")
+	}
+
+	body, _ := json.Marshal(guestPassReq{Room: testRoom, Replace: pass})
+	w := httptest.NewRecorder()
+	h.GuestPass(testValidRoom)(w, withSession(httptest.NewRequest(http.MethodPost, "/api/guest", bytes.NewReader(body)), owner))
+	newPass := passFrom(t, w)
+	if old := redeemGuestPass(h, pass, ""); old.Code != http.StatusForbidden {
+		t.Fatal("replacement left the old pass redeemable")
+	}
+	if status := revoke(owner, newPass); status != http.StatusNoContent {
+		t.Fatalf("withdrawal returned %d", status)
+	}
+	if result := redeemGuestPass(h, newPass, ""); result.Code != http.StatusForbidden {
+		t.Fatal("withdrawn pass is still redeemable")
+	}
+}
+
 func TestGuestCannotActAsAnAccount(t *testing.T) {
 	h := newTestHandler(t)
 	registerTestAccount(t, h, "alice", "correct horse battery staple")

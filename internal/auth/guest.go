@@ -91,7 +91,7 @@ func (g *guestPasses) removeExpiredLocked(now time.Time) {
 	}
 }
 
-func (g *guestPasses) mint(host, hostKey, room string) (string, error) {
+func (g *guestPasses) mint(host, hostKey, room, replace string) (string, error) {
 	raw := make([]byte, guestPassHexLen/2)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -102,6 +102,7 @@ func (g *guestPasses) mint(host, hostKey, room string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.removeExpiredLocked(now)
+	g.withdrawLocked(hostKey, replace)
 	for {
 		held := 0
 		var oldestKey string
@@ -130,9 +131,19 @@ func (g *guestPasses) mint(host, hostKey, room string) (string, error) {
 	return token, nil
 }
 
+func (g *guestPasses) withdrawLocked(hostKey, token string) {
+	if token == "" {
+		return
+	}
+	key := tokenKey(token)
+	if pass, ok := g.m[key]; ok && pass.hostKey == hostKey {
+		delete(g.m, key)
+	}
+}
+
 // redeem takes the pass out of the table whatever happens next: it works once.
 func (g *guestPasses) redeem(token string) (*guestPass, bool) {
-	if len(token) != guestPassHexLen || !isLowerHexString(token) {
+	if !validGuestPassToken(token) {
 		return nil, false
 	}
 	g.mu.Lock()
@@ -253,7 +264,8 @@ func (h *Handler) SessionGuestRoom(r *http.Request) (room string, ok bool) {
 }
 
 type guestPassReq struct {
-	Room string `json:"room"`
+	Room    string `json:"room"`
+	Replace string `json:"replace,omitempty"`
 }
 
 type guestRedeemReq struct {
@@ -292,7 +304,11 @@ func (h *Handler) GuestPass(validRoom func(string) bool) http.HandlerFunc {
 			jsonErr(w, "invalid room code", http.StatusBadRequest)
 			return
 		}
-		token, err := h.guests.mint(principal, tokenKey(c.Value), body.Room)
+		if body.Replace != "" && !validGuestPassToken(body.Replace) {
+			jsonErr(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		token, err := h.guests.mint(principal, tokenKey(c.Value), body.Room, body.Replace)
 		if err != nil {
 			w.Header().Set("Retry-After", "60")
 			jsonErr(w, "guest links are temporarily unavailable", http.StatusServiceUnavailable)
@@ -300,6 +316,39 @@ func (h *Handler) GuestPass(validRoom func(string) bool) http.HandlerFunc {
 		}
 		jsonOK(w, map[string]any{"token": token, "ttl": int(guestPassTTL.Seconds())})
 	}
+}
+
+func validGuestPassToken(token string) bool {
+	return len(token) == guestPassHexLen && isLowerHexString(token)
+}
+
+// GuestWithdraw withdraws an unused pass issued by this exact session.
+// The response is the same when the pass was already spent or gone.
+func (h *Handler) GuestWithdraw(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	c, err := sessionCookie(r)
+	if err != nil {
+		jsonErr(w, "not authenticated", http.StatusUnauthorized)
+		return
+	}
+	_, room, _, live := h.sess.access(c.Value)
+	if !live || room != "" {
+		jsonErr(w, "not available to guests", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, srpMaxBody)
+	var body guestRedeemReq
+	if err := strictjson.DecodeObject(r.Body, &body); err != nil || !validGuestPassToken(body.Token) {
+		jsonErr(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	h.guests.mu.Lock()
+	h.guests.withdrawLocked(tokenKey(c.Value), body.Token)
+	h.guests.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // GuestRedeem turns a pass into a guest session. Every failure reads the

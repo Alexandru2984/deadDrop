@@ -47,10 +47,11 @@ console.log('\nthe link');
 const plain = await waitFor(() => host.eval(`document.querySelector('.share-url')?.textContent || false`));
 ok(new RegExp(`#join=${room}$`).test(plain || ''), 'the ordinary invitation carries no pass: none exists until one is asked for');
 await host.eval(`document.querySelector('.guest-link-btn').click(); true`);
-const link = await waitFor(() => host.eval(`(() => {
+const shownGuestLink = () => host.eval(`(() => {
   const url = document.querySelector('.share-url')?.textContent || '';
   return /&guest=[0-9a-f]{32}$/.test(url) ? url : false;
-})()`), { timeout: 10000 });
+})()`);
+let link = await waitFor(shownGuestLink, { timeout: 10000 });
 ok(link && link.includes(`#join=${room}&guest=`), 'asked for, the host gets a guest link for this room');
 const box = await host.eval(`({
   intro: document.querySelector('.share-intro').textContent,
@@ -59,8 +60,22 @@ const box = await host.eval(`({
 })`);
 ok(/guest/i.test(box.intro) && /once/i.test(box.intro) && !box.again && box.links === 1,
   `the box says what kind of link it now holds (${box.intro})`);
+ok(await host.eval(`!!document.querySelector('.share-link time') && !document.querySelector('.share-link .share-qr')`),
+  'the host can see the expiry, and the QR code stays hidden until requested');
+await host.eval(`document.querySelector('.share-qr-details summary').click(); true`);
 ok(await waitFor(() => host.eval(`!!document.querySelector('.share-link .share-qr')`), { timeout: 10000 }),
-  'and its QR code is redrawn for it');
+  'its QR code is rendered on request');
+await host.eval(`document.querySelector('.guest-renew-btn').click(); true`);
+const replacement = await waitFor(async () => {
+  const next = await shownGuestLink();
+  return next && next !== link ? next : false;
+});
+ok(replacement, 'the host can replace an unused link');
+await host.eval(`document.querySelector('.guest-revoke-btn').click(); true`);
+ok(await waitFor(() => host.eval(`document.querySelector('.share-note[data-i18n="share.revoked"]')?.textContent`)),
+  'the host can withdraw a link and return to the ordinary invitation');
+await host.eval(`document.querySelector('.guest-link-btn').click(); true`);
+link = await waitFor(shownGuestLink);
 // A second pass, for later: it must die when the host signs out.
 const spare = await host.eval(`fetch('/api/guest', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ room: ${JSON.stringify(room)} }) }).then((r) => r.json()).then((d) => d.token)`);

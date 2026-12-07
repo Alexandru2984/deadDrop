@@ -1133,8 +1133,15 @@ select { cursor: pointer; width: auto; }
 /* Someone has joined: the link stays for inviting more people to a group,
    but the big QR no longer needs half the screen. */
 .msg.share-link.compact { padding: 6px 12px; gap: 4px; }
-.msg.share-link.compact .share-intro,
-.msg.share-link.compact .share-qr { display: none; }
+.msg.share-link.compact .share-intro { display: none; }
+.share-note { margin: 0; color: var(--dim); }
+.share-qr-details summary {
+  min-height: 44px;
+  line-height: 44px;
+  padding-inline: 8px;
+  cursor: pointer;
+  color: var(--text);
+}
 
 .share-url {
   color: var(--accent);

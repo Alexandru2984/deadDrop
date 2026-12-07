@@ -609,7 +609,7 @@ class DeadDrop {
     this._setStatus('waiting', () => t('st.waiting'));
   }
 
-  _renderShareLink(code, guestPass = null) {
+  _renderShareLink(code, guestPass = null, expiresAt = 0, noticeKey = '') {
     const link = `${location.origin}/#join=${code}${guestPass ? `&guest=${guestPass}` : ''}`;
     const el = document.createElement('div');
     el.className = 'msg system share-link';
@@ -645,52 +645,93 @@ class DeadDrop {
       });
       actions.append(shareBtn);
     }
-    // For someone without an account: a link that lets one person into this
-    // room once. Asked for, not made by default — most invitations go to
-    // people who have an account, and a pass nobody needs should not exist.
-    if (!guestPass && !this.guest) {
-      const guestBtn = h('button', { class: 'btn btn-sm guest-link-btn', 'data-i18n': 'share.guest', text: t('share.guest') });
-      guestBtn.addEventListener('click', async () => {
-        const work = this._workScope();
-        guestBtn.disabled = true;
-        try {
-          const res = await this._postJSON('/api/guest', { room: code }, work);
-          if (!el.isConnected || this.roomCode !== code) return;
-          if (res.ok && /^[0-9a-f]{32}$/.test(res.data.token || '')) {
-            el.remove();
-            this._renderShareLink(code, res.data.token);
-            return;
-          }
-          guestBtn.dataset.i18n = 'share.guestFailed';
-          guestBtn.textContent = t('share.guestFailed');
-        } catch {
-          if (!work.current()) return;
-          guestBtn.dataset.i18n = 'share.guestFailed';
-          guestBtn.textContent = t('share.guestFailed');
-        }
-        setTimeout(() => {
-          guestBtn.disabled = false;
-          guestBtn.dataset.i18n = 'share.guest';
-          guestBtn.textContent = t('share.guest');
-        }, 2500);
-      });
-      actions.append(guestBtn);
+    if (!this.guest) {
+      this._addGuestLinkActions(el, actions, code, guestPass);
     }
-    this.el.messages.appendChild(el);
-    // The link is the useful half and appears at once; the QR joins it when the
-    // generator has loaded.
-    this._qrDataURL(link).then((qr) => {
+    if (noticeKey) {
+      el.append(h('p', { class: 'share-note', role: 'status', 'data-i18n': noticeKey, text: t(noticeKey) }));
+    }
+    if (guestPass && expiresAt) {
+      const expiration = new Date(expiresAt);
+      el.append(h('p', { class: 'share-note' },
+        h('span', { 'data-i18n': 'share.expires', text: t('share.expires') }), ' ',
+        h('time', { datetime: expiration.toISOString(),
+          text: expiration.toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' }) }),
+      ));
+      clearTimeout(this._guestShareTimer);
+      this._guestShareTimer = setTimeout(() => {
+        if (!el.isConnected || this.roomCode !== code) return;
+        el.remove();
+        this._renderShareLink(code, null, 0, 'share.expired');
+      }, Math.max(0, expiresAt - Date.now()));
+    }
+    const qrDetails = h('details', { class: 'share-qr-details' },
+      h('summary', { 'data-i18n': 'share.showQr', text: t('share.showQr') }));
+    qrDetails.addEventListener('toggle', async () => {
+      if (!qrDetails.open || qrDetails.querySelector('img') || qrDetails.dataset.loading) return;
+      qrDetails.dataset.loading = '1';
+      const qr = await this._qrDataURL(link);
+      delete qrDetails.dataset.loading;
       if (!qr || !el.isConnected) return;
-      const img = document.createElement('img');
-      img.className = 'share-qr';
-      img.src = qr;
-      img.alt = t('share.qrAlt');
-      img.dataset.i18nAlt = 'share.qrAlt';
-      el.appendChild(img);
-      this.el.messages.scrollTop = this.el.messages.scrollHeight;
+      qrDetails.append(h('img', { class: 'share-qr', src: qr,
+        alt: t('share.qrAlt'), 'data-i18n-alt': 'share.qrAlt' }));
+      if (qrDetails.open) this.el.messages.scrollTop = this.el.messages.scrollHeight;
     });
+    el.append(qrDetails);
+    this.el.messages.appendChild(el);
     this._pruneRenderedNodes();
     this.el.messages.scrollTop = this.el.messages.scrollHeight;
+    return el;
+  }
+
+  _addGuestLinkActions(card, actions, room, pass) {
+    const make = h('button', { type: 'button', class: pass ? 'btn btn-sm guest-renew-btn' : 'btn btn-sm guest-link-btn',
+      'data-i18n': pass ? 'share.renew' : 'share.guest', text: t(pass ? 'share.renew' : 'share.guest') });
+    const revoke = pass && h('button', { type: 'button', class: 'btn btn-sm guest-revoke-btn',
+      'data-i18n': 'share.revoke', text: t('share.revoke') });
+    const feedback = h('p', { class: 'share-note hidden', role: 'status' });
+    const update = async (revokeOnly) => {
+      const work = this._workScope();
+      const current = () => work.current() && card.isConnected && this.roomCode === room;
+      make.disabled = true;
+      if (revoke) revoke.disabled = true;
+      feedback.classList.add('hidden');
+      try {
+        const path = revokeOnly ? '/api/guest/revoke' : '/api/guest';
+        const body = revokeOnly ? { token: pass } : { room, ...(pass ? { replace: pass } : {}) };
+        const res = await this._postJSON(path, body, work);
+        if (!current()) return;
+        if (!res.ok) throw new Error('Guest link could not be updated');
+        const { token, ttl } = res.data;
+        if (!revokeOnly && (!/^[0-9a-f]{32}$/.test(token || '') || !Number.isInteger(ttl) || ttl < 1 || ttl > 900)) {
+          throw new Error('Invalid guest link response');
+        }
+        clearTimeout(this._guestShareTimer);
+        card.remove();
+        const refreshed = revokeOnly
+          ? this._renderShareLink(room, null, 0, 'share.revoked')
+          : this._renderShareLink(room, token, Date.now() + ttl * 1000);
+        refreshed.querySelector('.copy-link-btn').focus({ preventScroll: true });
+      } catch {
+        if (!current()) return;
+        const key = revokeOnly ? 'share.revokeFailed' : 'share.guestFailed';
+        feedback.dataset.i18n = key;
+        feedback.textContent = t(key);
+        feedback.classList.remove('hidden');
+      } finally {
+        if (current()) {
+          make.disabled = false;
+          if (revoke) revoke.disabled = false;
+        }
+      }
+    };
+    make.addEventListener('click', () => update(false));
+    actions.append(make);
+    if (revoke) {
+      revoke.addEventListener('click', () => update(true));
+      actions.append(revoke);
+    }
+    card.append(feedback);
   }
 
   /**
@@ -1165,7 +1206,10 @@ class DeadDrop {
         s.sas = sas;
         s.verified = false;
         this._watchRoute(peerId);
-        for (const card of this.el.messages.querySelectorAll('.share-link')) card.classList.add('compact');
+        for (const card of this.el.messages.querySelectorAll('.share-link')) {
+          card.classList.add('compact');
+          card.querySelector('.share-qr-details').open = false;
+        }
         this._renderSystem(`⚠️ ${s.label} ${t('sys.awaitVerify')}`);
         this._refreshRoomState();
         break;
@@ -2132,6 +2176,7 @@ class DeadDrop {
     this._workController.abort();
     this._workController = new AbortController();
     this._landingBusy = false;
+    clearTimeout(this._guestShareTimer);
     this._setAuthBusy(false);
     for (const btn of [this.el.changePassBtn, this.el.setDuressBtn,
       this.el.delAccountBtn, this.el.signOutOthersBtn]) btn.disabled = false;
