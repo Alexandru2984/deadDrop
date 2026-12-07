@@ -1,7 +1,8 @@
 # Deployment
 
-Production runs behind nginx (TLS) → Cloudflare. The Go app binds to loopback and
-self-hosts STUN/TURN via coturn. Nothing below puts secrets in the repo.
+Production HTTPS requests travel through Cloudflare Tunnel to nginx on loopback.
+nginx proxies to the Go app on loopback. The self-hosted coturn service handles
+STUN/TURN separately.
 
 ## 1. App service (systemd)
 
@@ -70,10 +71,10 @@ the browser — it mints a short-lived `HMAC-SHA1` credential per `/api/turn` re
 
 `INDEXNOW_KEY` is optional and not a secret: the service answers it at
 `/<key>.txt`, which is how Bing, Yandex and the other IndexNow engines know a
-submission comes from the site. `./scripts/deploy.sh` then tells them which of
-the three public pages a deploy changed; `deaddrop indexnow` tells them about
-all three by hand. What leaves is the public origin, those pages' addresses and
-the key. Unset, nothing is served and nothing is sent.
+submission comes from the site. `./scripts/deploy.sh` tells them which public
+pages changed, and `deaddrop indexnow` submits all public pages by hand. What
+leaves is the public origin, those pages' addresses and the key. Unset, nothing
+is served and nothing is sent.
 
 `SECURITY_CONTACT` is optional: a `mailto:` or `https:` URI where somebody who
 finds a vulnerability in *your* deployment can reach you. Set, the service
@@ -88,8 +89,9 @@ The app emits **all** security headers itself; the vhost must NOT include the
 shared `snippets/security-headers.conf` (it would duplicate/override them). One
 `add_header X-Robots-Tag "noarchive" always;` in the server block breaks
 inheritance of the http-level defaults. Keep it to `noarchive`: the app decides
-what search engines may index — the home page and the two about pages, nothing
-else — and a `noindex` added here hides the whole site from them. `doctor`
+what search engines may index, including the home page and both language
+versions of the security page and file-sharing guide. Adding `noindex` here
+hides the whole site from them. `doctor`
 warns when a public page arrives marked `noindex`. Proxy passes to
 `127.0.0.1:8100` with WebSocket upgrade.
 
@@ -97,6 +99,23 @@ The enabled vhost is a symlink to the `sites-available` file; never leave
 `*.bak` files in `sites-enabled` (nginx globs them).
 
 ### Cloudflare-only HTTPS origin
+
+For Tunnel deployments, configure an explicit hostname route before any
+catch-all. For a local HTTPS origin, set the certificate name for the nginx
+vhost and enable certificate verification on that route.
+
+```yaml
+ingress:
+  - hostname: dead.micutu.com
+    service: https://127.0.0.1:443
+    originRequest:
+      originServerName: dead.micutu.com
+      noTLSVerify: false
+  # Keep the remaining routes and the existing catch-all below this entry.
+```
+
+Check the matching rule with `cloudflared tunnel ingress rule https://dead.micutu.com/`
+and verify the nginx certificate for that hostname before applying the route.
 
 Do not expose the HTTPS application origin directly. At `http` scope, maintain
 a `geo` map named `$from_cloudflare_origin` over `$realip_remote_addr`, allowing

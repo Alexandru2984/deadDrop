@@ -9,6 +9,19 @@ SHA-256 of the client it serves. The build is reproducible, so the same commit
 yields the same binary on any machine with the same Go version — rebuild and
 compare rather than take a hash on trust.
 
+## Unreleased
+
+- The sign-in page has a responsive layout, visible field labels and a password
+  reveal that closes when the window loses focus.
+- Visitors can practise comparing two safety codes without signing in.
+- Saved contacts can check for offline messages on demand. A concealed message
+  can be shown again with a keyboard-accessible button.
+- **Security:** collecting an offline message succeeds only after its ciphertext
+  has been removed from the server's storage. Pending browser operations are
+  cancelled when their screen closes. A verified connection can advertise one
+  offline inbox.
+- The server waits for active HTTP requests before exiting on shutdown.
+
 ## 0.8.5 — 2026-12-01
 
 **If you run the install kit with a relay, update it** (`git pull`, then
