@@ -207,10 +207,10 @@ export class Peer {
     this.logs = [];
   }
 
-  static async open(cdp, name) {
+  static async open(cdp, name, sharedContext) {
     const peer = new Peer(cdp, name);
-    const { browserContextId } = await cdp.send('Target.createBrowserContext',
-      { disposeOnDetach: false });
+    const browserContextId = sharedContext ?? (await cdp.send('Target.createBrowserContext',
+      { disposeOnDetach: false })).browserContextId;
     peer.contextId = browserContextId;
     const { targetId } = await cdp.send('Target.createTarget',
       { url: 'about:blank', browserContextId });

@@ -229,16 +229,16 @@ func (sm *sessions) liveKey(key string) bool {
 
 // access is getMeta plus the room a guest session is confined to ("" for an
 // account).
-func (sm *sessions) access(token string) (principal string, guestRoom string, ok bool) {
+func (sm *sessions) access(token string) (principal string, guestRoom string, duress bool, ok bool) {
 	sm.mu.RLock()
 	defer sm.mu.RUnlock()
 	s, found := sm.m[tokenKey(token)]
 	now := time.Now()
 	if !found || !s.live(now) {
-		return "", "", false
+		return "", "", false, false
 	}
 	s.lastSeen.Store(now.UnixNano())
-	return s.username, s.guestRoom, true
+	return s.username, s.guestRoom, s.duress, true
 }
 
 // SessionGuestRoom returns the one room a guest session may join. ok is false
@@ -248,7 +248,7 @@ func (h *Handler) SessionGuestRoom(r *http.Request) (room string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	_, room, live := h.sess.access(c.Value)
+	_, room, _, live := h.sess.access(c.Value)
 	return room, live && room != ""
 }
 
@@ -273,7 +273,7 @@ func (h *Handler) GuestPass(validRoom func(string) bool) http.HandlerFunc {
 			jsonErr(w, "not authenticated", http.StatusUnauthorized)
 			return
 		}
-		principal, guestRoom, live := h.sess.access(c.Value)
+		principal, guestRoom, _, live := h.sess.access(c.Value)
 		if !live {
 			jsonErr(w, "not authenticated", http.StatusUnauthorized)
 			return
@@ -313,7 +313,7 @@ func (h *Handler) GuestRedeem(w http.ResponseWriter, r *http.Request) {
 	// Somebody signed in to an account joins with it, and keeps it: a guest
 	// cookie must never quietly replace an account's.
 	if c, err := sessionCookie(r); err == nil {
-		if _, guestRoom, live := h.sess.access(c.Value); live && guestRoom == "" {
+		if _, guestRoom, _, live := h.sess.access(c.Value); live && guestRoom == "" {
 			jsonErr(w, "already signed in", http.StatusConflict)
 			return
 		}

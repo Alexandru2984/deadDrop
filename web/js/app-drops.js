@@ -4,7 +4,6 @@
  * they use `this` exactly as if written there.
  */
 
-import { listContacts, loadDropRecord, saveDropRecord, listDropRecords, withDropRecords } from './identity.js';
 import { mintInbox, acceptCapability, sealDrop, namesToCheck, openDrop, DROP_TTLS, MAX_DROP_TEXT } from './drops.js';
 import { t } from './i18n.js';
 import { DROP_READ_TTLS, DROP_POLL_MS, h, linkify } from './app-shared.js';
@@ -18,17 +17,20 @@ export class DropMethods {
   /** Give a saved contact the key to a fresh inbox for messages from them. */
   async _maybeOpenInbox(peerId) {
     const s = this.peers.get(peerId);
-    if (!s || !this.identity || this.guest || !s.knownContact || !s.identityFp || !s.verified || s.inboxSent) return;
+    const vault = this.vault;
+    const identity = this.identity;
+    if (!s || !identity || !vault || this.guest || !s.knownContact || !s.identityFp || !s.verified || s.inboxSent) return;
     s.inboxSent = true;
     const fp = s.identityFp;
-    const current = () => !this._wiping && this.peers.get(peerId) === s && !!this.identity;
+    const current = () => !this._wiping && this.peers.get(peerId) === s && this.identity === identity;
     try {
       // Stored before it is handed over: a key given out that this browser
       // does not hold would make every message left with it unreadable.
-      const capability = await withDropRecords(async () => {
-        const { record, capability: minted } = mintInbox(await loadDropRecord(fp));
+      const capability = await vault.withDropRecords(async () => {
+        const { record: previous, revision } = await vault.loadDropRecord(fp);
+        const { record, capability: minted } = mintInbox(previous);
         if (!current()) return null;
-        await saveDropRecord(fp, record, { isCurrent: current });
+        await vault.saveDropRecord(fp, record, revision, identity.generation, current);
         return minted;
       });
       if (!capability || !current()) return;
@@ -39,15 +41,19 @@ export class DropMethods {
   }
 
   async _storeOutbox(peerId, s) {
+    const vault = this.vault;
+    const identity = this.identity;
+    if (!vault || !identity) return;
     const capability = s.pendingInbox;
     s.pendingInbox = null;
     const fp = s.identityFp;
-    const current = () => !this._wiping && this.peers.get(peerId) === s && !!this.identity;
+    const current = () => !this._wiping && this.peers.get(peerId) === s && this.identity === identity;
     try {
-      await withDropRecords(async () => {
-        const record = acceptCapability(await loadDropRecord(fp), capability);
+      await vault.withDropRecords(async () => {
+        const { record: previous, revision } = await vault.loadDropRecord(fp);
+        const record = acceptCapability(previous, capability);
         if (!record || !current()) return;
-        await saveDropRecord(fp, record, { isCurrent: current });
+        await vault.saveDropRecord(fp, record, revision, identity.generation, current);
       });
     } catch { /* storage unavailable */ }
   }
@@ -79,9 +85,11 @@ export class DropMethods {
   _dropWork() {
     this._dropPane ||= new AbortController();
     const signal = this._dropPane.signal;
-    const current = () => !signal.aborted && !this._wiping && !!this.identity
+    const vault = this.vault;
+    const identity = this.identity;
+    const current = () => !signal.aborted && !this._wiping && !!identity && !!vault && this.identity === identity
       && !this.el.landing.classList.contains('hidden');
-    return { signal, current, check: () => {
+    return { signal, vault, identity, current, check: () => {
       if (!current()) throw new DOMException('Operation cancelled', 'AbortError');
     } };
   }
@@ -117,7 +125,7 @@ export class DropMethods {
     if (!current()) return;
     refresh.disabled = true;
     const [contacts, records] = await Promise.all([
-      listContacts().catch(() => []), listDropRecords().catch(() => []),
+      work.vault.listContacts().catch(() => []), work.vault.listDropRecords().catch(() => []),
     ]);
     if (!current()) return;
     const labels = new Map(contacts.map((c) => [c.fingerprint, c.label || '—']));
@@ -190,10 +198,11 @@ export class DropMethods {
         this._renderDropNote(t(res.status === 404 ? 'drops.gone' : 'err.connection'));
         return;
       }
-      const message = await withDropRecords(async () => {
+      const message = await work.vault.withDropRecords(async () => {
         work.check();
-        const opened = await openDrop(await loadDropRecord(fp), name, res.data.box, res.data.iv);
-        await saveDropRecord(fp, opened.record, { isCurrent: work.current });
+        const { record, revision } = await work.vault.loadDropRecord(fp);
+        const opened = await openDrop(record, name, res.data.box, res.data.iv);
+        await work.vault.saveDropRecord(fp, opened.record, revision, work.identity.generation, work.current);
         return opened.message;
       });
       if (!work.current() || !row.isConnected) return;
@@ -298,17 +307,16 @@ export class DropMethods {
     try {
       // Held until the name used is stored as used: two messages sent at once
       // would otherwise both be sealed under the same one.
-      await withDropRecords(async () => {
-        let record = await loadDropRecord(fp);
+      await work.vault.withDropRecords(async () => {
         for (let attempt = 0; attempt < 2; attempt++) {
           work.check();
+          const { record, revision } = await work.vault.loadDropRecord(fp);
           const sealed = await sealDrop(record, { text, readTtl });
           const res = await this._postJSON('/api/drop', { id: sealed.id, box: sealed.box, iv: sealed.iv, ttl }, work);
           if (res.ok || res.status === 409) {
             // Taken, or a box already sits under that name: either way that
             // name is used, and the next message goes under the next one.
-            record = sealed.advance();
-            await saveDropRecord(fp, record, { isCurrent: work.current });
+            await work.vault.saveDropRecord(fp, sealed.advance(), revision, work.identity.generation, work.current);
             work.check();
             if (res.ok) {
               if (this.el.dropsText.value === text) this.el.dropsText.value = '';

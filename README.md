@@ -179,6 +179,10 @@ calls, or total volume. Optional cover packets are occasional randomized decoys
   asked after it and collected it; who left it is held in memory only, to cap
   an account at 50 waiting boxes. Once opened, a message is shown until closed
   or for 30 seconds or 5 minutes, and is not kept anywhere.
+- Saved identities, contacts and offline keys are scoped to one account in
+  this browser. Reusing the same username after deleting the account starts
+  with fresh local storage. Older browser records with no account binding
+  remain unassigned. Panic clears them alongside the scoped records.
 - The server persists handles, SRP salts/verifiers/KDF labels, optional duress
   verifiers, invites (single-use, expiring after 14 days by default), and one
   local anti-enumeration secret, and the sealed boxes of messages left for
@@ -323,7 +327,9 @@ decoy session can only re-prove the duress password, and still receives the same
 responses a primary session would.
 
 The optional duress password gives a normal-looking decoy session to the person
-using the browser. The server necessarily knows whether a successful proof opened
+using the browser. It opens a separate local storage scope and requests removal
+of existing saved identities and offline keys for that account in this browser.
+The server necessarily knows whether a successful proof opened
 a primary or duress session, and active coercion/forensics can defeat the illusion;
 this is not a cryptographically deniable-authentication protocol.
 

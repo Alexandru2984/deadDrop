@@ -11,6 +11,9 @@ compare rather than take a hash on trust.
 
 ## Unreleased
 
+- Saved identities and offline keys are scoped to the current account and its
+  credential slot. A session change clears secrets in the other tabs of the
+  same browser. Legacy contact data had no owner and remains unassigned.
 - The sign-in page has a responsive layout, visible field labels and a password
   reveal that closes when the window loses focus.
 - Visitors can practise comparing two safety codes without signing in.

@@ -8,7 +8,7 @@ import { CryptoLayer } from './crypto.js';
 import { PeerConnection } from './peer.js';
 import { MessageManager } from './messages.js';
 import { FileTransferManager, MAX_FILE_SIZE, AUTO_ACCEPT_SIZE, assertFileSizeBinding, safeFileMeta } from './filetransfer.js';
-import { loadIdentity, ensureIdentity, clearIdentity, forgetContact, listContacts } from './identity.js';
+import { clearIdentities } from './identity.js';
 import { t, applyI18n, setLang, getLang } from './i18n.js';
 import { sanitizeIceConfig } from './util.js';
 import { checkSupport } from './support.js';
@@ -36,6 +36,7 @@ class DeadDrop {
     // Opt-in saved contacts. Null until the user turns the feature on; while it
     // is null nothing long-lived is generated or presented to any peer.
     this.identity = null;
+    this.vault = null;
     this.msgMgr = null;
     this.fileMgr = new FileTransferManager();
     this.fileMgr.onLapse = (peerId, id, why) => this._onFileLapse(peerId, id, why);
@@ -247,6 +248,15 @@ class DeadDrop {
     this.el.dropsSend.addEventListener('click', () => this._leaveDrop());
     this.el.dropsRefresh.addEventListener('click', () => this._refreshDrops({ manual: true }));
     window.addEventListener('online', () => { if (signOutOwed()) this._retrySignOut(0); });
+    if (typeof BroadcastChannel === 'function') {
+      this._sessionChannel = new BroadcastChannel('deaddrop-session');
+      this._sessionChannel.addEventListener('message', (event) => this._sharedSessionChanged(event.data));
+    }
+    window.addEventListener('storage', (event) => {
+      if (!this._sessionChannel && event.key === 'dd_session_event' && event.newValue) {
+        this._sharedSessionChanged(event.newValue.split(':', 1)[0]);
+      }
+    });
     this.el.settingsBtn.addEventListener('click', () => {
       this.el.accountPanel.classList.toggle('hidden');
       if (this.el.accountPanel.classList.contains('hidden')) {
@@ -2293,11 +2303,13 @@ class DeadDrop {
    */
   async _setContactsEnabled(enabled) {
     const work = this._workScope();
+    const vault = this.vault;
+    if (!vault) return;
     const generation = this._identityGeneration = (this._identityGeneration || 0) + 1;
     const current = () => work.current() && this._identityGeneration === generation;
     if (enabled) {
       try {
-        const identity = await ensureIdentity({ isCurrent: current });
+        const identity = await vault.ensureIdentity(current);
         if (!current()) return;
         this.identity = identity;
       } catch {
@@ -2314,8 +2326,18 @@ class DeadDrop {
       this.identity = null;
       this._stopDrops(true);
       this.el.contactsToggle.disabled = true;
-      await clearIdentity();
-      this.el.contactsToggle.disabled = false;
+      try {
+        await vault.clear();
+        if (current()) this._notifySessionChange('refresh');
+      } catch {
+        if (current()) {
+          this._renderContacts();
+          this.el.contactsList.append(h('p', { class: 'account-msg', role: 'status', text: t('contacts.clearFailed') }));
+        }
+        return;
+      } finally {
+        if (this.vault === vault) this.el.contactsToggle.disabled = false;
+      }
       if (!current()) return;
     }
     this._renderContacts();
@@ -2325,10 +2347,11 @@ class DeadDrop {
   async _restoreIdentity() {
     const work = this._workScope();
     const generation = this._identityGeneration;
-    const identity = await loadIdentity().catch(() => null);
+    const identity = await this.vault?.loadIdentity().catch(() => null);
     if (!work.current() || this._identityGeneration !== generation) return;
-    this.identity = identity;
+    this.identity = identity ?? null;
     this.el.contactsToggle.checked = !!this.identity;
+    this.el.contactsToggle.disabled = !this.vault;
     this._renderContacts();
     this._refreshDrops();
   }
@@ -2342,10 +2365,12 @@ class DeadDrop {
       text: this.identity ? t('contacts.on') : t('contacts.off'),
     });
     box.append(status);
-    if (!this.identity) return;
+    const identity = this.identity;
+    const vault = this.vault;
+    if (!identity || !vault) return;
 
-    const saved = await listContacts().catch(() => []);
-    if (this._wiping || !this.identity) return;
+    const saved = await vault.listContacts().catch(() => []);
+    if (this._wiping || this.identity !== identity || this.vault !== vault) return;
     if (saved.length === 0) {
       box.append(h('p', { class: 'account-hint', text: t('contacts.none') }));
       return;
@@ -2353,7 +2378,13 @@ class DeadDrop {
     for (const contact of saved) {
       const forget = h('button', { class: 'btn btn-sm', text: t('contacts.forget') });
       forget.addEventListener('click', async () => {
-        await forgetContact(contact.fingerprint);
+        if (this.vault !== vault || this.identity !== identity) return;
+        try {
+          await vault.forgetContact(contact.fingerprint);
+        } catch {
+          if (this.vault === vault) box.append(h('p', { class: 'account-msg', role: 'status', text: t('contacts.clearFailed') }));
+          return;
+        }
         this._renderContacts();
         this._refreshDrops();
       });
@@ -2372,6 +2403,8 @@ class DeadDrop {
     // Tear down every trace locally, end the session, and reload to a clean screen.
     this._cleanup();
     this.identity = null;
+    this.vault = null;
+    this._notifySessionChange('clear');
     clearPrefs();
     applyTheme(getPref('theme'));
     try { localStorage.removeItem('dd_lang'); } catch { /* storage may be blocked */ }
@@ -2380,8 +2413,7 @@ class DeadDrop {
     this.roomCode = null;
     this._announced = new Set();
     this.username = null;
-    for (const input of [this.el.authUser, this.el.authPass, this.el.authInvite,
-      this.el.currentPass, this.el.newPass, this.el.duressPass]) input.value = '';
+    this._clearAccountInputs();
     this._showPage('auth');
     // wipe=1 also asks the browser to drop cache and origin storage; a plain
     // logout leaves those alone.
@@ -2393,7 +2425,7 @@ class DeadDrop {
     setSignOutOwed('wipe');
     const logout = fetch('/api/logout?wipe=1', { method: 'POST', signal: controller.signal, keepalive: true })
       .then((res) => { if (res.ok) setSignOutOwed(null); });
-    await Promise.race([Promise.allSettled([clearIdentity(), logout]), deadline]);
+    await Promise.race([Promise.allSettled([clearIdentities(), logout]), deadline]);
     clearTimeout(timer);
     controller.abort();
     location.replace(location.origin + '/');

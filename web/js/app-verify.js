@@ -4,7 +4,6 @@
  * they use `this` exactly as if written there.
  */
 
-import { pinContact, findContact } from './identity.js';
 import { t } from './i18n.js';
 import { h, keptQuestion } from './app-shared.js';
 
@@ -117,10 +116,12 @@ export class VerifyMethods {
    */
   async _onIdentityProved(peerId, fp) {
     const s = this.peers.get(peerId);
-    if (!s || !fp) return;
+    const vault = this.vault;
+    const identity = this.identity;
+    if (!s || !fp || !vault || !identity) return;
     s.identityFp = fp;
-    const known = await findContact(fp);
-    if (this._wiping || this.peers.get(peerId) !== s) return;
+    const known = await vault.findContact(fp).catch(() => null);
+    if (this._wiping || this.peers.get(peerId) !== s || this.identity !== identity) return;
     if (!known) {
       this._maybeSaveContact(peerId); // the user may have already confirmed
       this._refreshRoomState();
@@ -199,10 +200,13 @@ export class VerifyMethods {
   }
 
   _offerToSaveContact(peerId, s) {
+    const vault = this.vault;
+    const identity = this.identity;
+    if (!vault || !identity) return;
     const label = window.prompt(t('contact.savePrompt'), s.label);
     if (label === null) return;
-    const current = () => !this._wiping && this.peers.get(peerId) === s;
-    pinContact(s.identityFp, label.trim() || s.label, { isCurrent: current })
+    const current = () => !this._wiping && this.peers.get(peerId) === s && this.identity === identity;
+    vault.pinContact(s.identityFp, label.trim() || s.label, identity.generation, current)
       .then(() => {
         if (!current()) return;
         s.knownContact = { fingerprint: s.identityFp, label };

@@ -34,6 +34,9 @@ type user struct {
 	Hash     string `json:"hash,omitempty"`     // removed bcrypt credential — rejected on load
 	Salt     string `json:"salt,omitempty"`     // SRP salt (hex)
 	Verifier string `json:"verifier,omitempty"` // SRP verifier v = g^x mod N (hex)
+	// VaultSeed gives each account lifetime separate local browser storage,
+	// including when a deleted name is registered again.
+	VaultSeed string `json:"vaultSeed,omitempty"`
 	// Kdf names the client-side password stretch applied before the SRP x
 	// derivation (e.g. "pbkdf2:600000"). Empty = pre-stretch account (bare RFC 5054
 	// SHA-256); those upgrade transparently on their next login. The server never
@@ -105,13 +108,23 @@ func newStore(dir string) (*store, error) {
 		if len(s.users) > maxUsers {
 			return nil, fmt.Errorf("users.json exceeds account limit")
 		}
+		migrated := false
 		for username, u := range s.users {
 			if err := validateStoredUser(username, u); err != nil {
 				return nil, fmt.Errorf("invalid account %q: %w", username, err)
 			}
+			if u.VaultSeed == "" {
+				u.VaultSeed = newVaultSeed()
+				migrated = true
+			}
 			s.revision++
 			u.primaryRevision, u.duressRevision = s.revision, s.revision
 			s.users[username] = u
+		}
+		if migrated {
+			if err := s.commit(s.users); err != nil {
+				return nil, fmt.Errorf("migrate account storage scopes: %w", err)
+			}
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("inspect users.json: %w", err)
@@ -139,6 +152,9 @@ func cloneUsers(src map[string]user) map[string]user {
 func validateStoredUser(username string, u user) error {
 	if !usernameRe.MatchString(username) {
 		return errors.New("invalid username")
+	}
+	if u.VaultSeed != "" && (len(u.VaultSeed) != 32 || !isLowerHexString(u.VaultSeed)) {
+		return errors.New("invalid storage scope seed")
 	}
 	if u.Hash != "" {
 		return errors.New("bcrypt credential is no longer supported; delete the account and re-register with SRP")
@@ -473,7 +489,9 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, "not authenticated", http.StatusUnauthorized)
 		return
 	}
-	username, guestRoom, ok := h.sess.access(c.Value)
+	h.accountMu.Lock()
+	defer h.accountMu.Unlock()
+	username, guestRoom, duress, ok := h.sess.access(c.Value)
 	if !ok {
 		if h.sess.wasRevoked(c.Value) {
 			jsonErr(w, "signed out", http.StatusUnauthorized)
@@ -487,7 +505,28 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		jsonOK(w, map[string]any{"username": "guest", "guest": true, "room": guestRoom, "features": []string{}})
 		return
 	}
-	jsonOK(w, map[string]any{"username": username, "features": sessionFeatures(false)})
+	jsonOK(w, map[string]any{"username": username, "features": sessionFeatures(false), "storage": h.storageScope(username, duress)})
+}
+
+func newVaultSeed() string {
+	var seed [16]byte
+	rand.Read(seed[:])
+	return hex.EncodeToString(seed[:])
+}
+
+func (h *Handler) storageScope(username string, duress bool) string {
+	u, found := h.store.getUser(username)
+	if !found || u.VaultSeed == "" {
+		return ""
+	}
+	label := "primary"
+	if duress {
+		label = "alternate"
+	}
+	key := []byte(u.VaultSeed)
+	group := hmacSum(key, "deaddrop/local-storage/group")
+	slot := hmacSum(key, "deaddrop/local-storage/"+label)
+	return hex.EncodeToString(group[:16]) + "." + hex.EncodeToString(slot[:16])
 }
 
 // sessionFeatures is deliberately identical for primary and duress sessions.

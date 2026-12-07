@@ -5,7 +5,7 @@
  */
 
 import { register as srpRegister, ClientLogin } from './srp.js';
-import { clearIdentity } from './identity.js';
+import { IdentityVault, validStorageScope } from './identity.js';
 import { clearPrefs } from './prefs.js';
 import { t } from './i18n.js';
 import { passwordProblem, passphrase } from './util.js';
@@ -23,6 +23,39 @@ export class AuthMethods {
     return { signal, current, check: () => {
       if (!current()) throw new DOMException('Operation cancelled', 'AbortError');
     } };
+  }
+
+  _useVault(scope) {
+    this.identity = null;
+    this._identityGeneration = (this._identityGeneration || 0) + 1;
+    this.vault = validStorageScope(scope) ? new IdentityVault(scope) : null;
+  }
+
+  _notifySessionChange(action) {
+    if (this._sessionChannel) {
+      this._sessionChannel.postMessage(action);
+    } else {
+      try { localStorage.setItem('dd_session_event', action + ':' + crypto.randomUUID()); } catch { /* blocked storage */ }
+    }
+  }
+
+  _sharedSessionChanged(action) {
+    if (this._wiping || (action !== 'clear' && action !== 'refresh')) return;
+    this._disarmIdleLock();
+    this._cleanup();
+    this._useVault(null);
+    this.username = null;
+    this.guest = false;
+    this._guestRoom = null;
+    this._clearAccountInputs();
+    this._showPage('auth');
+    if (action === 'refresh') this._checkAuth();
+  }
+
+  _clearAccountInputs() {
+    for (const input of [this.el.authUser, this.el.authPass, this.el.authInvite, this.el.roomInput, this.el.msgInput,
+      this.el.currentPass, this.el.newPass, this.el.duressPass]) input.value = '';
+    this._concealPasswords();
   }
 
   async _checkAuth() {
@@ -55,6 +88,7 @@ export class AuthMethods {
         // guest pass is left unused for whoever else it may have been sent to.
         this._pendingGuest = null;
         this.username = data.username;
+        this._useVault(data.storage);
         // A returning visitor lands here rather than in _afterAuth, so without
         // this the identity stays unloaded and every saved contact is silently
         // forgotten on reload — the exact case the feature exists for.
@@ -120,14 +154,18 @@ export class AuthMethods {
       }
       const usedDuress = !primaryOK && duressOK;
       this.username = auth.data.username;
+      this._useVault(auth.data.storage);
       if (usedDuress) {
         // A decoy login under coercion must not open on the device's real saved
         // contacts or waiting offline messages: wipe the local identity store
         // before the landing page is shown, so neither this session nor a
         // reload finds them.
-        this._identityGeneration = (this._identityGeneration || 0) + 1;
-        this.identity = null;
-        await clearIdentity().catch(() => {});
+        this._notifySessionChange('clear');
+        try {
+          await this.vault?.clear({ account: true, legacy: true });
+        } catch {
+          if (work.current()) this._useVault(null);
+        }
       }
       // Transparent hardening upgrade: if the credential that just logged in
       // predates the PBKDF2 stretch, re-derive it stretched and store the new
@@ -192,6 +230,7 @@ export class AuthMethods {
       const res = await this._postJSON('/api/srp/register', { username, salt, verifier, kdf, invite }, work);
       if (res.ok) {
         this.username = res.data.username;
+        this._useVault(res.data.storage);
         this._afterAuth();
       } else {
         this._showAuthError(serverMessage(res.data.error, 'srv.registerFailed'));
@@ -247,6 +286,7 @@ export class AuthMethods {
     this.el.authInvite.value = '';
     this.el.currentPass.value = '';
     this.el.accountPanel.classList.add('hidden');
+    this._notifySessionChange('refresh');
     this._restoreIdentity().catch(() => {});
     this._showPage('landing');
     this._armIdleLock();
@@ -359,12 +399,13 @@ export class AuthMethods {
       if (res.status === 401) { say(t('account.wrongCurrent')); return; }
       if (!res.ok) { say(serverMessage(res.data.error, 'err.connection')); return; }
       this.el.currentPass.value = '';
+      const vault = this.vault;
       this._cleanup();
-      this._identityGeneration = (this._identityGeneration || 0) + 1;
-      this.identity = null;
+      this._useVault(null);
       clearPrefs();
       try { localStorage.removeItem('dd_lang'); } catch { /* storage may be blocked */ }
-      await clearIdentity().catch(() => {});
+      await vault?.clear({ account: true }).catch(() => {});
+      this._notifySessionChange('clear');
       location.replace(location.origin + '/');
     });
   }
@@ -460,6 +501,7 @@ export class AuthMethods {
       if (res.ok && res.data.guest === true && ROOM_CODE_RE.test(res.data.room)) {
         this._pendingGuest = null;
         this._becomeGuest(res.data.room);
+        this._notifySessionChange('refresh');
         return;
       }
       // Spent, expired or withdrawn: it will not work on a second try either.
@@ -486,8 +528,7 @@ export class AuthMethods {
     // for saved contacts. Presenting it would let the host recognise the
     // guest as someone it has met before — a name by another route. It stays
     // on disk, untouched, for the account that turned it on.
-    this._identityGeneration = (this._identityGeneration || 0) + 1;
-    this.identity = null;
+    this._useVault(null);
     this.el.authUser.value = '';
     this.el.authPass.value = '';
     this.el.authInvite.value = '';
@@ -529,6 +570,7 @@ export class AuthMethods {
     if (data.error === 'signed out') {
       this._disarmIdleLock();
       this._cleanup();
+      this._useVault(null);
       this.username = null;
       this._showPage('auth');
       this._showAuthError(t('auth.signedOutElsewhere'));
@@ -543,6 +585,7 @@ export class AuthMethods {
     }
     this._disarmIdleLock();
     this._cleanup();
+    this._useVault(null);
     this.username = null;
     this._showPage('auth');
     this._showAuthError(t('auth.sessionEnded'));
@@ -551,15 +594,16 @@ export class AuthMethods {
   async _logout() {
     this._disarmIdleLock();
     this._cleanup();
+    this._useVault(null);
     // This side is signed out now, whatever the network does next. It used to
     // wait for the server first: offline, the request threw, the page stayed
     // where it was, and a reload signed the next person at the keyboard back in.
     this.username = null;
     this.guest = false;
     this._guestRoom = null;
-    this.el.authUser.value = '';
-    this.el.authPass.value = '';
+    this._clearAccountInputs();
     setSignOutOwed('1');
+    this._notifySessionChange('clear');
     this._showPage('auth');
     if (!await this._finishSignOut()) this._showSignOutOwed();
   }

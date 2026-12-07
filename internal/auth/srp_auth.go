@@ -101,7 +101,7 @@ func (s *store) registerSRP(username, saltHex, verifierHex, kdf string) error {
 	}
 	next := cloneUsers(s.users)
 	s.revision++
-	next[username] = user{Salt: saltHex, Verifier: verifierHex, Kdf: kdf,
+	next[username] = user{Salt: saltHex, Verifier: verifierHex, Kdf: kdf, VaultSeed: newVaultSeed(),
 		primaryRevision: s.revision, duressRevision: s.revision}
 	return s.commit(next)
 }
@@ -120,11 +120,9 @@ func (s *store) setVerifier(username, saltHex, verifierHex, kdf string) error {
 	}
 	next := cloneUsers(s.users)
 	s.revision++
-	next[username] = user{
-		Salt: saltHex, Verifier: verifierHex, Kdf: kdf,
-		DuressSalt: u.DuressSalt, DuressVerifier: u.DuressVerifier, DuressKdf: u.DuressKdf,
-		primaryRevision: s.revision, duressRevision: s.revision,
-	}
+	u.Salt, u.Verifier, u.Kdf = saltHex, verifierHex, kdf
+	u.primaryRevision, u.duressRevision = s.revision, s.revision
+	next[username] = u
 	return s.commit(next)
 }
 
@@ -374,7 +372,7 @@ func (h *Handler) SRPAuthenticate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.lockout.reset(p.username, ip)
-		jsonOK(w, map[string]any{"username": p.username, "M2": hex.EncodeToString(M2), "features": sessionFeatures(false)})
+		jsonOK(w, map[string]any{"username": p.username, "M2": hex.EncodeToString(M2), "features": sessionFeatures(false), "storage": h.storageScope(p.username, false)})
 		return
 	}
 	if duressOK {
@@ -383,7 +381,7 @@ func (h *Handler) SRPAuthenticate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.lockout.reset(p.username, ip)
-		jsonOK(w, map[string]any{"username": p.username, "M2": hex.EncodeToString(M2d), "features": sessionFeatures(true)})
+		jsonOK(w, map[string]any{"username": p.username, "M2": hex.EncodeToString(M2d), "features": sessionFeatures(true), "storage": h.storageScope(p.username, true)})
 		return
 	}
 	h.lockout.fail(p.username, ip)
@@ -662,7 +660,7 @@ func (h *Handler) startSession(w http.ResponseWriter, r *http.Request, username 
 		return
 	}
 	h.setCookie(w, r, token)
-	jsonOK(w, map[string]string{"username": username})
+	jsonOK(w, map[string]string{"username": username, "storage": h.storageScope(username, false)})
 }
 
 func (h *Handler) setCookieSession(w http.ResponseWriter, r *http.Request, username string, duress bool) error {

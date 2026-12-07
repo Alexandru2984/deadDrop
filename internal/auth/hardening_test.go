@@ -31,6 +31,45 @@ func TestSessionFeaturesDoNotRevealDuress(t *testing.T) {
 	}
 }
 
+func TestStorageScopePersistsAndSeparatesAccountLifetimes(t *testing.T) {
+	dir := t.TempDir()
+	salt, verifier := testSRPCredential("alice", "initial-passphrase")
+	path := filepath.Join(dir, "users.json")
+	if err := atomicWriteJSON(path, map[string]user{"alice": {Salt: salt, Verifier: verifier, Kdf: defaultKdf}}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := newStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &Handler{store: st}
+	primary, alternate := h.storageScope("alice", false), h.storageScope("alice", true)
+	if len(primary) != 65 || len(alternate) != 65 || primary[:33] != alternate[:33] || primary == alternate {
+		t.Fatal("account slots must be distinct and share an opaque group")
+	}
+	st, err = newStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.store = st
+	salt, verifier = testSRPCredential("alice", "updated-passphrase")
+	if err := st.setVerifier("alice", salt, verifier, defaultKdf); err != nil {
+		t.Fatal(err)
+	}
+	if h.storageScope("alice", false) != primary {
+		t.Fatal("restart or password change lost the original scope")
+	}
+	if err := st.deleteUser("alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.registerSRP("alice", salt, verifier, defaultKdf); err != nil {
+		t.Fatal(err)
+	}
+	if h.storageScope("alice", false)[:33] == primary[:33] {
+		t.Fatal("a new account inherited its predecessor's storage")
+	}
+}
+
 // The bcrypt login path is gone. A users.json carrying one must stop the server
 // rather than decode into an account that can never authenticate — and rather
 // than reintroduce a credential the client could be told to send in the clear.

@@ -110,7 +110,7 @@ const keys = (peer) => peer.eval(`(async () => {
       q.onsuccess = () => resolve(q.result);
       q.onerror = () => reject(q.error);
     });
-    return all.map((r) => ({ inbox: (r.inbox || []).length, outbox: !!r.outbox }));
+    return all.map(({ record }) => ({ inbox: (record.inbox || []).length, outbox: !!record.outbox }));
   } finally { db.close(); }
 })()`);
 const bothKeys = async (peer) => {
@@ -289,7 +289,42 @@ const afterDuress = await alice.eval(`(async () => {
 ok(afterDuress.dropCount === 0 && afterDuress.composeHidden && !afterDuress.contactsChecked,
   `a duress login wipes local saved contacts and drop keys (${JSON.stringify(afterDuress)})`);
 
-const errors = [...alice.errors, ...bob.errors];
+console.log('\naccounts in the same browser profile');
+const shared = await Peer.open(cdp, 'shared profile');
+const secondTab = await Peer.open(cdp, 'second tab', shared.contextId);
+const signedInAs = (tab, username) => tab.eval(`
+  !document.querySelector('#landing').classList.contains('hidden') &&
+  document.querySelector('#user-display').textContent === ${JSON.stringify(username)}
+`);
+const signIn = async (username) => {
+  await waitFor(() => shared.eval(`!document.querySelector('#auth').classList.contains('hidden')`));
+  await shared.eval(`
+    document.querySelector('#auth-user').value = ${JSON.stringify(username)};
+    document.querySelector('#auth-pass').value = ${JSON.stringify(PASS)};
+    document.querySelector('#login-btn').click(); true
+  `);
+  return waitFor(() => signedInAs(shared, username));
+};
+const signOut = async () => {
+  await shared.eval(`document.querySelector('#logout-btn').click(); true`);
+  return waitFor(() => secondTab.eval(`!document.querySelector('#auth').classList.contains('hidden')`));
+};
+
+await shared.goto(BASE + '/');
+ok(await signIn(USERS[0]), 'the first account signs in on a shared browser');
+await shared.enableSavedContacts();
+await secondTab.goto(BASE + '/');
+ok(await waitFor(() => signedInAs(secondTab, USERS[0])), 'another tab sees the current account');
+ok(await signOut(), 'signing out clears the other tab too');
+ok(await signIn(USERS[1]), 'a different account signs in in the same browser');
+ok(await waitFor(() => signedInAs(secondTab, USERS[1])), 'the second tab follows the replacement session');
+ok(await shared.eval(`!document.querySelector('#contacts-toggle').checked`),
+  'the second account has no identity from the first account');
+await signOut();
+ok(await signIn(USERS[0]) && await waitFor(() => shared.eval(`document.querySelector('#contacts-toggle').checked`)),
+  'the first account restores its own identity when it signs back in');
+
+const errors = [...alice.errors, ...bob.errors, ...shared.errors, ...secondTab.errors];
 ok(errors.length === 0, `no uncaught exceptions${errors.length ? ': ' + errors[0] : ''}`);
 
 cdp.close();

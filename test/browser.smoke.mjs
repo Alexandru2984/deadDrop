@@ -774,8 +774,8 @@ const identityStored = async () => sessionEval(`
       req.onsuccess = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('identity')) { db.close(); resolve(false); return; }
-        const get = db.transaction('identity', 'readonly').objectStore('identity').get('self');
-        get.onsuccess = () => { const v = get.result; db.close(); resolve(!!(v && v.privateKey)); };
+        const get = db.transaction('identity', 'readonly').objectStore('identity').getAll();
+        get.onsuccess = () => { const v = get.result; db.close(); resolve(v.some((record) => !!record.privateKey)); };
         get.onerror = () => { db.close(); resolve(false); };
       };
       req.onerror = () => resolve(false);
@@ -805,10 +805,10 @@ const extractable = await sessionEval(`
   (async () => {
     const req = indexedDB.open('deaddrop-identity');
     const db = await new Promise((r) => { req.onsuccess = () => r(req.result); });
-    const get = db.transaction('identity', 'readonly').objectStore('identity').get('self');
+    const get = db.transaction('identity', 'readonly').objectStore('identity').getAll();
     const rec = await new Promise((r) => { get.onsuccess = () => r(get.result); });
     db.close();
-    return rec.privateKey.extractable;
+    return rec[0].privateKey.extractable;
   })()
 `);
 ok(extractable === false, 'the stored private key is non-extractable');

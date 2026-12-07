@@ -328,7 +328,7 @@ try {
       const r = indexedDB.open('deaddrop-identity'); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
     });
     try { return await new Promise((resolve) => {
-      const r = db.transaction('identity').objectStore('identity').get('self'); r.onsuccess = () => resolve(!r.result);
+      const r = db.transaction('identity').objectStore('identity').count(); r.onsuccess = () => resolve(r.result === 0);
     }); } finally { db.close(); }
   })()`), 'the saved identity is deleted before the logout response arrives');
   await cdp.send('Fetch.continueRequest', { requestId: scrubRequest }, alice.sessionId);

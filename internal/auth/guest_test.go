@@ -73,7 +73,7 @@ func TestGuestPassAdmitsOnePersonToOneRoom(t *testing.T) {
 	}
 	guest := sessionFrom(t, w)
 
-	principal, room, ok := h.sess.access(guest)
+	principal, room, _, ok := h.sess.access(guest)
 	if !ok || room != testRoom || !isGuestPrincipal(principal) {
 		t.Fatalf("guest session = %q in %q (live %t)", principal, room, ok)
 	}
@@ -208,7 +208,7 @@ func TestGuestSessionIsShortAndCannotBeRenewed(t *testing.T) {
 	h.sess.mu.Lock()
 	s.expiresAt = time.Now().Add(-time.Second)
 	h.sess.mu.Unlock()
-	if _, _, ok := h.sess.access(guest); ok {
+	if _, _, _, ok := h.sess.access(guest); ok {
 		t.Fatal("a guest session past its end was still accepted")
 	}
 }
