@@ -17,6 +17,8 @@ package drop
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -51,6 +53,7 @@ const (
 
 	maxBodyBytes = 64 * 1024
 	maxFileBytes = MaxBoxChars + 1024
+	claimTTL     = 5 * time.Minute
 )
 
 // TTLs a box may be given: an hour, a day, a week. A fixed menu, so the TTL
@@ -72,13 +75,22 @@ var (
 )
 
 type entry struct {
-	Box     string `json:"box"`
-	IV      string `json:"iv"`
-	Expires int64  `json:"expires"`
-	account string // memory only
+	Box          string `json:"box"`
+	IV           string `json:"iv"`
+	Expires      int64  `json:"expires"`
+	Claim        string `json:"claim,omitempty"`
+	ClaimExpires int64  `json:"claimExpires,omitempty"`
+	account      string // memory only
 }
 
 func (e *entry) size() int { return len(e.Box) + len(e.IV) }
+
+func (e *entry) expiresAt() int64 {
+	if e.Claim != "" {
+		return min(e.Expires, e.ClaimExpires)
+	}
+	return e.Expires
+}
 
 // Store holds waiting boxes in memory and, when given a directory, one file
 // per box there, so a restart or a deploy does not lose them.
@@ -146,7 +158,7 @@ func (s *Store) load() error {
 			continue
 		}
 		e, err := s.readBox(name)
-		if err != nil || e.Expires <= now || !validBox(e.Box, e.IV) {
+		if err != nil || e.expiresAt() <= now || !validBox(e.Box, e.IV) {
 			_ = s.root.Remove(name)
 			continue
 		}
@@ -249,13 +261,7 @@ func (s *Store) removeLocked(id string) error {
 		}
 		// Commit the directory change before acknowledging a collection.
 		// Keep the in-memory entry on failure so deletion can be retried.
-		dir, err := s.root.Open(".")
-		if err != nil {
-			return err
-		}
-		err = dir.Sync()
-		_ = dir.Close()
-		if err != nil {
+		if err := s.syncDirectory(); err != nil {
 			return err
 		}
 	}
@@ -269,6 +275,18 @@ func (s *Store) removeLocked(id string) error {
 		}
 	}
 	return nil
+}
+
+func (s *Store) syncDirectory() error {
+	if s.root == nil {
+		return nil
+	}
+	dir, err := s.root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // Put leaves a box. A name already in use is refused rather than replaced:
@@ -305,7 +323,7 @@ func (s *Store) Present(ids []string) []string {
 	now := s.now().Unix()
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if e, ok := s.drops[id]; ok && e.Expires > now {
+		if e, ok := s.drops[id]; ok && e.expiresAt() > now {
 			out = append(out, id)
 		}
 	}
@@ -320,13 +338,56 @@ func (s *Store) Take(id string) (box, iv string, err error) {
 	if !ok {
 		return "", "", errNotFound
 	}
-	if e.Expires <= s.now().Unix() {
+	if e.Claim != "" || e.Expires <= s.now().Unix() {
 		return "", "", errNotFound
 	}
 	if err := s.removeLocked(id); err != nil {
 		return "", "", err
 	}
 	return e.Box, e.IV, nil
+}
+
+// claim reserves the box for a scoped receipt until acknowledgement or expiry.
+// Only its digest is stored with the ciphertext. Reading the same receipt
+// again is safe if the first response was interrupted.
+func (s *Store) claim(id, digest string) (string, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.drops[id]
+	now := s.now()
+	if !ok || e.expiresAt() <= now.Unix() {
+		return "", "", errNotFound
+	}
+	if e.Claim == "" {
+		next := *e
+		next.Claim = digest
+		next.ClaimExpires = min(e.Expires, now.Add(claimTTL).Unix())
+		if err := s.writeBox(id, &next); err != nil {
+			return "", "", err
+		}
+		e = &next
+		s.drops[id] = e
+	}
+	if subtle.ConstantTimeCompare([]byte(e.Claim), []byte(digest)) != 1 {
+		return "", "", errNotFound
+	}
+	if err := s.syncDirectory(); err != nil {
+		return "", "", err
+	}
+	return e.Box, e.IV, nil
+}
+
+func (s *Store) acknowledge(id, digest string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.drops[id]
+	if !ok {
+		return nil
+	}
+	if subtle.ConstantTimeCompare([]byte(e.Claim), []byte(digest)) != 1 {
+		return errNotFound
+	}
+	return s.removeLocked(id)
 }
 
 // Sweep drops every box whose time is up.
@@ -342,7 +403,7 @@ func (s *Store) sweepLocked(now time.Time) bool {
 	ok := true
 	cutoff := now.Unix()
 	for id, e := range s.drops {
-		if e.Expires <= cutoff {
+		if e.expiresAt() <= cutoff {
 			if err := s.removeLocked(id); err != nil {
 				ok = false
 			}
@@ -410,6 +471,11 @@ type checkReq struct {
 
 type takeReq struct {
 	ID string `json:"id"`
+}
+
+type receiptReq struct {
+	ID      string `json:"id"`
+	Receipt string `json:"receipt"`
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -514,6 +580,60 @@ func (s *Store) TakeHandler(who Principal) http.HandlerFunc {
 		}
 		jsonOK(w, map[string]any{"box": box, "iv": iv})
 	}
+}
+
+func readReceipt(w http.ResponseWriter, r *http.Request, who Principal) (id, digest string, ok bool) {
+	var body receiptReq
+	if !decode(w, r, &body) {
+		return "", "", false
+	}
+	principal, ok := account(w, r, who)
+	if !ok {
+		return "", "", false
+	}
+	if !ValidID(body.ID) || !ValidID(body.Receipt) {
+		jsonErr(w, "invalid parameter", http.StatusBadRequest)
+		return "", "", false
+	}
+	// A receipt is random and never stored in clear. Including the
+	// authenticated scope prevents replay under another account or slot.
+	hash := sha256.Sum256([]byte("deaddrop/drop-receipt/v1\x00" + body.Receipt + "\x00" + principal))
+	return body.ID, hex.EncodeToString(hash[:]), true
+}
+
+func (s *Store) ClaimHandler(who Principal) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, digest, ok := readReceipt(w, r, who)
+		if !ok {
+			return
+		}
+		box, iv, err := s.claim(id, digest)
+		if !writeReceiptError(w, err) {
+			jsonOK(w, map[string]string{"box": box, "iv": iv})
+		}
+	}
+}
+
+func (s *Store) AcknowledgeHandler(who Principal) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, digest, ok := readReceipt(w, r, who)
+		if ok && !writeReceiptError(w, s.acknowledge(id, digest)) {
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+}
+
+func writeReceiptError(w http.ResponseWriter, err error) bool {
+	if errors.Is(err, errNotFound) {
+		jsonErr(w, "not found", http.StatusNotFound)
+		return true
+	}
+	if err != nil {
+		log.Print("[drops] receipt update could not be saved")
+		jsonErr(w, "could not collect message", http.StatusServiceUnavailable)
+		return true
+	}
+	return false
 }
 
 func jsonOK(w http.ResponseWriter, v any) {

@@ -437,6 +437,8 @@ func main() {
 	mux.HandleFunc("/api/drop", middleware.RequireSameOrigin(perAccount(dropRL, drops.PutHandler(dropPrincipal))))
 	mux.HandleFunc("/api/drop/check", middleware.RequireSameOrigin(perAccount(dropReadRL, drops.CheckHandler(dropPrincipal))))
 	mux.HandleFunc("/api/drop/collect", middleware.RequireSameOrigin(perAccount(dropReadRL, drops.TakeHandler(dropPrincipal))))
+	mux.HandleFunc("/api/drop/claim", middleware.RequireSameOrigin(perAccount(dropReadRL, drops.ClaimHandler(authH.SessionDropReceiptPrincipal))))
+	mux.HandleFunc("/api/drop/ack", middleware.RequireSameOrigin(perAccount(dropReadRL, drops.AcknowledgeHandler(authH.SessionDropReceiptPrincipal))))
 
 	// Guests: an account in a room mints a one-time pass for it; whoever
 	// presents the pass gets a session good for that room and nothing else.

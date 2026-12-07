@@ -175,7 +175,9 @@ calls, or total volume. Optional cover packets are occasional randomized decoys
   already collected. A new inbox is opened at every meeting. The server keeps
   the sealed box — padded to one of three sizes, one file each in
   `data/drops/`, never in backups — until it is collected or its hour, day or
-  week runs out. It sees which account left a box and when, and which account
+  week runs out. The tab can retry an interrupted collection with the same
+  receipt. A collected box is deleted after acknowledgement or after at most
+  five minutes. It sees which account left a box and when, and which account
   asked after it and collected it; who left it is held in memory only, to cap
   an account at 50 waiting boxes. Once opened, a message is shown until closed
   or for 30 seconds or 5 minutes, and is not kept anywhere.

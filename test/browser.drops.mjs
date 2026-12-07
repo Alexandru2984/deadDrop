@@ -173,6 +173,22 @@ const waiting = await waitFor(() => bob.eval(`(() => {
 ok(waiting && waiting.length === 1 && /Alice left you a message/.test(waiting[0]),
   `B is told Alice left him a message, before anything is opened (${JSON.stringify(waiting)})`);
 ok(await bob.eval(`!document.body.textContent.includes(${JSON.stringify(SECRET)})`), 'its text stays sealed until he opens it');
+await bob.eval(`(() => {
+  const fetchBefore = window.fetch;
+  let loseAnswer = true;
+  window.fetch = async (...args) => {
+    const response = await fetchBefore(...args);
+    if (args[0] === '/api/drop/claim' && response.ok && loseAnswer) {
+      loseAnswer = false;
+      throw new Error('test connection interruption after claim');
+    }
+    return response;
+  };
+  return true;
+})()`);
+await bob.eval(`document.querySelector('.drop-waiting button').click(); true`);
+ok(await waitFor(() => bob.eval(`document.querySelector('.drop-note')?.textContent.includes('this tab')`)),
+  'an interrupted response leaves a retry available');
 await bob.eval(`document.querySelector('.drop-waiting button').click(); true`);
 const opened = await waitFor(() => bob.eval(`(() => {
   const card = document.querySelector('.drop-opened');

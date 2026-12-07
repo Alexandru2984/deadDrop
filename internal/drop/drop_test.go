@@ -173,6 +173,75 @@ func TestCollectionWaitsForDeletion(t *testing.T) {
 	}
 }
 
+func TestCollectionReceiptAllowsRetriesForOnlyItsAccount(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("alice", idA, testBox, testIV, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	req := receiptReq{ID: idA, Receipt: idB}
+	bob := asAccount("bob")
+	other := asAccount("carol")
+	if w := call(t, s.ClaimHandler(bob), req); w.Code != http.StatusOK {
+		t.Fatalf("first claim: %d %s", w.Code, w.Body.String())
+	}
+	if w := call(t, s.ClaimHandler(other), req); w.Code != http.StatusNotFound {
+		t.Fatalf("another account claimed the box: %d", w.Code)
+	}
+	if w := call(t, s.TakeHandler(other), takeReq{ID: idA}); w.Code != http.StatusNotFound {
+		t.Fatalf("the one-shot endpoint bypassed the receipt: %d", w.Code)
+	}
+	if w := call(t, s.AcknowledgeHandler(other), req); w.Code != http.StatusNotFound {
+		t.Fatalf("another account acknowledged the box: %d", w.Code)
+	}
+	if err := s.root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.root.Close()
+	if w := call(t, s.ClaimHandler(bob), req); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), testBox) {
+		t.Fatalf("retry after storage reopened: %d %s", w.Code, w.Body.String())
+	}
+	for range 2 {
+		if w := call(t, s.AcknowledgeHandler(bob), req); w.Code != http.StatusNoContent {
+			t.Fatalf("acknowledgement: %d", w.Code)
+		}
+	}
+	if w := call(t, s.ClaimHandler(bob), req); w.Code != http.StatusNotFound {
+		t.Fatalf("box returned after acknowledgement: %d", w.Code)
+	}
+}
+
+func TestUnacknowledgedClaimExpires(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.root.Close()
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	if err := s.Put("alice", idA, testBox, testIV, MaxTTL); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(t, s.ClaimHandler(asAccount("bob")), receiptReq{ID: idA, Receipt: idB}); w.Code != http.StatusOK {
+		t.Fatalf("claim: %d", w.Code)
+	}
+	now = now.Add(claimTTL + time.Second)
+	s.Sweep()
+	if s.Count() != 0 {
+		t.Fatal("unacknowledged ciphertext survived its claim window")
+	}
+	if _, err := os.Stat(filepath.Join(s.root.Name(), idA+".json")); !os.IsNotExist(err) {
+		t.Fatal("expired claim survived on disk")
+	}
+}
+
 func TestDropRefusals(t *testing.T) {
 	s, _ := Open("")
 	put := s.PutHandler(asAccount("alice"))

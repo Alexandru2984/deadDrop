@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -602,6 +603,20 @@ func (h *Handler) SessionDropPrincipal(r *http.Request) (string, bool) {
 	username, duress := s.username, s.duress
 	h.sess.mu.RUnlock()
 	return DropPrincipalKey(username, duress), true
+}
+
+// SessionDropReceiptPrincipal binds a collection receipt to the authenticated
+// credential slot for this account lifetime.
+func (h *Handler) SessionDropReceiptPrincipal(r *http.Request) (string, bool) {
+	h.accountMu.Lock()
+	defer h.accountMu.Unlock()
+	principal, ok := h.SessionDropPrincipal(r)
+	if !ok {
+		return "", false
+	}
+	username, duress := strings.CutPrefix(principal, "duress:")
+	scope := h.storageScope(username, duress)
+	return scope, scope != ""
 }
 
 // setCookie detects HTTPS (via X-Forwarded-Proto from nginx) to set the Secure flag.

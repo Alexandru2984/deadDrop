@@ -79,6 +79,7 @@ export class DropMethods {
       this.el.dropsCompose.classList.add('hidden');
       this.el.dropsText.value = '';
       this._dropsOpened?.clear();
+      this._dropReceipts?.clear();
     }
   }
 
@@ -191,11 +192,27 @@ export class DropMethods {
     const button = row.querySelector('button');
     if (!work.current() || button.disabled) return;
     button.disabled = true;
+    this._dropReceipts ||= new Map();
+    let receipt = this._dropReceipts.get(name.id);
+    if (!receipt) {
+      receipt = crypto.randomUUID().replaceAll('-', '');
+      this._dropReceipts.set(name.id, receipt);
+    }
+    const request = { id: name.id, receipt };
     try {
-      const res = await this._postJSON('/api/drop/collect', { id: name.id }, work);
+      let res;
+      try {
+        res = await this._postJSON('/api/drop/claim', request, work);
+      } catch {
+        if (work.current()) this._renderDropNote(t('drops.retry'));
+        return;
+      }
       if (!res.ok) {
-        if (res.status === 404) row.remove();
-        this._renderDropNote(t(res.status === 404 ? 'drops.gone' : 'err.connection'));
+        if (res.status === 404) {
+          this._dropReceipts.delete(name.id);
+          row.remove();
+        }
+        this._renderDropNote(t(res.status === 404 ? 'drops.gone' : 'drops.retry'));
         return;
       }
       const message = await work.vault.withDropRecords(async () => {
@@ -206,8 +223,12 @@ export class DropMethods {
         return opened.message;
       });
       if (!work.current() || !row.isConnected) return;
+      this._dropReceipts.delete(name.id);
       (this._dropsOpened ||= new Set()).add(name.id);
       row.replaceWith(this._renderOpenedDrop(label, message));
+      // The local ratchet has already advanced. A lost acknowledgement can
+      // leave only ciphertext, which the server reaps after the claim window.
+      this._postJSON('/api/drop/ack', request, work).catch(() => {});
     } catch {
       if (work.current()) this._renderDropNote(t('drops.unreadable'));
     } finally {
