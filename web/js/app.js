@@ -1293,7 +1293,9 @@ class DeadDrop {
       case 'drop-inbox':
         // A saved contact handing us the key to its inbox. Kept only against
         // the identity this session proved, and only once it is a contact.
-        if (!this.identity || this.guest || typeof msg.chain !== 'string' || msg.chain.length > 64) break;
+        if (!this.identity || this.guest || s.inboxReceived || msg.n !== 0
+          || typeof msg.chain !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(msg.chain)) break;
+        s.inboxReceived = true;
         s.pendingInbox = { chain: msg.chain, n: msg.n };
         if (s.knownContact && s.identityFp) this._storeOutbox(peerId, s);
         break;
