@@ -1111,7 +1111,7 @@ await sessionSend('Page.navigate', { url: `${BASE}/ro.html` });
 ok(await waitFor(() => sessionEval(`document.querySelector('.entry-link')?.getAttribute('href') === '/?lang=ro'`)),
   'the public Romanian entry page opens the localized app');
 await sessionSend('Page.navigate', { url: `${BASE}/?lang=ro` });
-ok(await waitFor(() => sessionEval(`document.documentElement.lang === 'ro'`)),
+ok(await waitFor(() => sessionEval(`location.pathname === '/' && document.documentElement?.lang === 'ro'`)),
   'the explicit language takes precedence over the existing browser preference');
 
 await sessionSend('Emulation.clearDeviceMetricsOverride');
