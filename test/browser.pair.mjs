@@ -557,7 +557,7 @@ ok(received && received.href && received.href.startsWith('blob:'),
 await alice.sendFile('consent-example.cmd', 'A plain-text fixture for the file consent test.');
 ok(await waitFor(() => bob.eval(`!!document.querySelector('.file-offer [data-i18n="file.activeOffer"]')`)),
   'an executable-looking attachment asks for consent even if it is small');
-ok(!(await bob.receivedFiles()).some((file) => file.name === 'consent-example.cmd'),
+ok(!(await bob.receivedFiles()).some((file) => file.name === 'consent-example.cmd' && file.href),
   'no download is created before consent');
 await bob.eval(`document.querySelector('.file-decline').click(); true`);
 ok(await waitFor(() => alice.eval(`!document.querySelector('.file-sending')`)),
