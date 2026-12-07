@@ -557,9 +557,12 @@ func main() {
 
 	// Graceful shutdown: drain in-flight requests on SIGINT/SIGTERM instead of
 	// dropping connections mid-flight.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	shutdownDone := make(chan struct{})
 	go func() {
-		stop := make(chan os.Signal, 1)
-		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+		defer close(shutdownDone)
 		<-stop
 		log.Printf("[server] shutdown signal received, draining…")
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -571,9 +574,11 @@ func main() {
 		}
 	}()
 
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := server.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatalf("Server failed: %v", err)
 	}
+	// Shutdown closes the listener before it waits for active HTTP requests.
+	<-shutdownDone
 }
 
 func embeddedWebHandler(files fs.FS) http.Handler {
