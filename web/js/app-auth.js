@@ -211,15 +211,28 @@ export class AuthMethods {
    * hash like every other module.
    */
   async _fillPassphrase(input) {
+    const work = this._workScope();
+    const original = input.value;
     const { WORDS } = await import('./wordlist.js');
+    if (!work.current() || input.closest('.hidden') || input.value !== original) return false;
     input.value = passphrase(WORDS);
-    input.type = 'text';
+    if (input === this.el.authPass) this._setAuthPasswordVisible(true);
+    else input.type = 'text';
     input.focus();
     input.select();
+    return true;
+  }
+
+  _setAuthPasswordVisible(visible) {
+    const key = visible ? 'auth.passHide' : 'auth.passShow';
+    this.el.authPass.type = visible ? 'text' : 'password';
+    this.el.showAuthPass.dataset.i18n = key;
+    this.el.showAuthPass.textContent = t(key);
   }
 
   _concealPasswords() {
-    for (const input of [this.el.authPass, this.el.newPass]) input.type = 'password';
+    this._setAuthPasswordVisible(false);
+    this.el.newPass.type = 'password';
     this.el.genPassNote.classList.add('hidden');
   }
 

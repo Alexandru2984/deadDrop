@@ -79,7 +79,7 @@ class DeadDrop {
       if (!res.ok) return;
       const cfg = await res.json();
       if (cfg.openRegistration) {
-        this.el.authInvite.classList.add('hidden');
+        this.el.authInvite.closest('.auth-field').classList.add('hidden');
         const hint = this.el.authForm.querySelector('.auth-hint');
         if (hint) { hint.dataset.i18n = 'auth.hintOpen'; hint.textContent = t('auth.hintOpen'); }
       }
@@ -107,6 +107,7 @@ class DeadDrop {
       authForm:    $('#auth-form'),
       authUser:    $('#auth-user'),
       authPass:    $('#auth-pass'),
+      showAuthPass: $('#show-auth-pass'),
       authInvite:  $('#auth-invite'),
       authError:   $('#auth-error'),
       loginBtn:    $('#login-btn'),
@@ -233,6 +234,7 @@ class DeadDrop {
     // Auth
     this.el.authForm.addEventListener('submit', (e) => { e.preventDefault(); this._login(); });
     this.el.registerBtn.addEventListener('click', () => this._register());
+    this.el.showAuthPass.addEventListener('click', () => this._setAuthPasswordVisible(this.el.authPass.type === 'password'));
     this.el.langBtn.addEventListener('click', () => {
       setLang(getLang() === 'ro' ? 'en' : 'ro');
       this._drawStatus();
@@ -256,9 +258,13 @@ class DeadDrop {
     this.el.setDuressBtn.addEventListener('click', () => this._setDuress());
     this.el.changePassBtn.addEventListener('click', () => this._changePassword());
     this.el.genPassBtn.addEventListener('click', () => {
-      this._fillPassphrase(this.el.authPass).then(() => this.el.genPassNote.classList.remove('hidden'));
+      this._fillPassphrase(this.el.authPass).then((filled) => {
+        if (filled) this.el.genPassNote.classList.remove('hidden');
+      }).catch(() => this._showAuthError(t('err.connection')));
     });
-    this.el.genNewPassBtn.addEventListener('click', () => this._fillPassphrase(this.el.newPass));
+    this.el.genNewPassBtn.addEventListener('click', () => {
+      this._fillPassphrase(this.el.newPass).catch(() => this._accountMsg(this.el.passMsg, t('err.connection')));
+    });
     this.el.delAccountBtn.addEventListener('click', () => this._deleteAccount());
     this.el.signOutOthersBtn.addEventListener('click', () => this._signOutOthers());
     // Room
@@ -460,7 +466,6 @@ class DeadDrop {
     switch (name) {
       case 'auth':
         this.el.auth.classList.remove('hidden');
-        this.el.authUser.focus();
         break;
       case 'landing':
         this.el.landing.classList.remove('hidden');
@@ -2486,6 +2491,7 @@ class DeadDrop {
    *  takes its snapshot as the app loses focus, which can be before the page
    *  is reported hidden, and on a desktop alt-tab leaves the window on show. */
   _showPrivacyScreen() {
+    this._setAuthPasswordVisible(false);
     // The privacy screen covers the conversation, and the picture closes:
     // coming back should not open on it, and the screen must stay liftable.
     this._closeImage();

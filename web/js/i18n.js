@@ -8,6 +8,12 @@
 
 const STRINGS = {
   en: {
+    'auth.security': 'Security',
+    'auth.headline': 'Private conversations that disappear.',
+    'auth.summary': 'Chat, call and send files in your browser. Compare a safety code before you share anything.',
+    'auth.heading': 'Access Dead Drop',
+    'auth.passShow': 'Show',
+    'auth.passHide': 'Hide',
     'tagline': 'Pseudonymous · Verified\u00a0E2EE · Ephemeral',
     'boot.checking': 'Checking this browser…',
     'err.serverAuth': 'Server authentication failed — do not trust this connection.',
@@ -357,6 +363,12 @@ const STRINGS = {
     'msg.spoilerHint': 'Hidden text — tap to reveal or hide',
   },
   ro: {
+    'auth.security': 'Securitate',
+    'auth.headline': 'Conversații private care dispar.',
+    'auth.summary': 'Scrie, sună și trimite fișiere din browser. Compară codul de siguranță înainte să trimiți ceva.',
+    'auth.heading': 'Intră în Dead Drop',
+    'auth.passShow': 'Arată',
+    'auth.passHide': 'Ascunde',
     'tagline': 'Pseudonim · E2EE\u00a0verificat · Efemer',
     'boot.checking': 'Se verifică browserul…',
     'err.serverAuth': 'Autentificarea serverului a eșuat — nu avea încredere în această conexiune.',
