@@ -168,6 +168,7 @@ class DeadDrop {
       landingError: $('#landing-error'),
       authInvited: $('#auth-invited'),
       dropsInbox: $('#drops-inbox'),
+      dropsRefresh: $('#drops-refresh'),
       dropsCompose: $('#drops-compose'),
       dropsTo: $('#drops-to'),
       dropsText: $('#drops-text'),
@@ -244,6 +245,7 @@ class DeadDrop {
     this.el.logoutBtn.addEventListener('click', () => this._logout());
     this.el.guestJoinBtn.addEventListener('click', () => this._joinAsGuest());
     this.el.dropsSend.addEventListener('click', () => this._leaveDrop());
+    this.el.dropsRefresh.addEventListener('click', () => this._refreshDrops({ manual: true }));
     window.addEventListener('online', () => { if (signOutOwed()) this._retrySignOut(0); });
     this.el.settingsBtn.addEventListener('click', () => {
       this.el.accountPanel.classList.toggle('hidden');
@@ -2456,6 +2458,7 @@ class DeadDrop {
       this._showPrivacyScreen();
     } else {
       this._onPageBack();
+      if (!this._dropTimer && !this.el.landing.classList.contains('hidden')) this._refreshDrops();
     }
   }
 

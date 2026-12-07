@@ -185,16 +185,19 @@ const opened = await waitFor(() => bob.eval(`(() => {
 ok(opened && opened.text === SECRET && /Alice/.test(opened.from), `opening it shows what Alice wrote (${opened?.text})`);
 ok(opened && /^\d+s$/.test(opened.countdown || ''), `with the time it stays on screen counting down (${opened?.countdown})`);
 await bob.eval(`window.dispatchEvent(new Event('blur')); true`);
-ok(await bob.eval(`document.querySelector('.drop-opened')?.classList.contains('concealed')`),
-  'blurring the window conceals an opened drop on the landing page');
-await bob.eval(`document.querySelector('.drop-opened')?.click(); true`);
+ok(await bob.eval(`document.querySelector('.drop-opened .drop-text')?.classList.contains('hidden')`),
+  'blurring the window hides the opened message and its links');
+await bob.eval(`document.querySelector('.drop-opened .drop-reveal')?.click(); true`);
 ok(await bob.eval(`!document.querySelector('.drop-opened')?.classList.contains('concealed')`),
-  'and tapping the card reveals it again');
+  'and the reveal button shows it again');
 
 await home(bob, 'Alice');
 await sleep(1500);
 ok(await bob.eval(`!document.querySelector('.drop-waiting') && !document.body.textContent.includes(${JSON.stringify(SECRET)})`),
   'once collected it is gone: a reload shows nothing waiting and nothing kept');
+await bob.eval(`document.querySelector('#drops-refresh')?.click(); true`);
+ok(await waitFor(() => bob.eval(`!!document.querySelector('.drop-note')?.textContent`)),
+  'a manual check reports an empty inbox');
 
 console.log('\nseveral at once, opened in any order');
 await home(alice, 'Bob');
@@ -217,7 +220,7 @@ const texts = await waitFor(() => bob.eval(`(() => {
 })()`), { timeout: 15000 });
 ok(texts && texts.join('|') === [1, 2, 3].map((n) => `note ${n} ${suffix}`).join('|'),
   `opened out of order, every one opens (${JSON.stringify(texts)})`);
-await bob.eval(`document.querySelector('.drop-opened button').click(); true`);
+await bob.eval(`document.querySelector('.drop-opened .drop-close').click(); true`);
 ok(await bob.eval(`document.querySelectorAll('.drop-opened').length === 2`), 'and one can be closed, which takes it off the screen');
 
 console.log('\nwhat a panic wipe leaves');

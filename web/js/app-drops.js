@@ -59,6 +59,8 @@ export class DropMethods {
     this._dropPane?.abort();
     this._dropPane = null;
     this.el.dropsSend.disabled = false;
+    this.el.dropsRefresh.disabled = false;
+    this.el.dropsRefresh.classList.add('hidden');
     this.el.dropsStatus.textContent = '';
     this.el.dropsStatus.classList.add('hidden');
     if (clear) {
@@ -93,7 +95,7 @@ export class DropMethods {
 
   _concealDrops() {
     for (const card of this.el.dropsInbox?.querySelectorAll('.drop-opened') || []) {
-      card.classList.add('concealed');
+      card._conceal?.();
     }
   }
 
@@ -101,8 +103,9 @@ export class DropMethods {
    * Bring the drops section up to date: who messages can be left for, and
    * what is waiting here. Asked again every minute while the page is shown.
    */
-  async _refreshDrops() {
+  async _refreshDrops({ manual = false } = {}) {
     clearTimeout(this._dropTimer);
+    this._dropTimer = null;
     const generation = this._dropGeneration = (this._dropGeneration || 0) + 1;
     if (!this.identity || this.guest || !this.username) {
       this._stopDrops(true);
@@ -110,12 +113,16 @@ export class DropMethods {
     }
     const work = this._dropWork();
     const current = () => work.current() && this._dropGeneration === generation;
+    const refresh = this.el.dropsRefresh;
+    if (!current()) return;
+    refresh.disabled = true;
     const [contacts, records] = await Promise.all([
       listContacts().catch(() => []), listDropRecords().catch(() => []),
     ]);
     if (!current()) return;
     const labels = new Map(contacts.map((c) => [c.fingerprint, c.label || '—']));
     const pinned = records.filter(({ fp }) => labels.has(fp));
+    refresh.classList.toggle('hidden', !pinned.some(({ record }) => record?.inbox?.length));
 
     // Who a message can be left for: contacts who handed us an inbox.
     const recipients = pinned.filter(({ record }) => record?.outbox);
@@ -130,18 +137,24 @@ export class DropMethods {
       for (const name of await namesToCheck(record).catch(() => [])) wanted.push({ fp, name });
     }
     if (!current()) return;
-    let present = new Set();
+    const present = new Set();
+    let failed = false;
     for (let i = 0; i < wanted.length; i += 128) {
       const batch = wanted.slice(i, i + 128);
       try {
         const res = await this._postJSON('/api/drop/check', { ids: batch.map((w) => w.name.id) }, work);
-        if (!res.ok) break;
+        if (!res.ok) { failed = true; break; }
         for (const id of res.data.present || []) present.add(id);
-      } catch { break; }
+      } catch { failed = true; break; }
       if (!current()) return;
     }
     if (!current()) return;
-    this._renderWaitingDrops(wanted.filter((w) => present.has(w.name.id)), labels);
+    refresh.disabled = false;
+    const waiting = wanted.filter((w) => present.has(w.name.id));
+    if (!failed) this._renderWaitingDrops(waiting, labels);
+    if (manual && (failed || !waiting.length)) {
+      this._renderDropNote(t(failed ? 'drops.refreshFailed' : 'drops.empty'));
+    }
     if (!document.hidden) this._dropTimer = setTimeout(() => this._refreshDrops(), DROP_POLL_MS);
   }
 
@@ -196,7 +209,8 @@ export class DropMethods {
 
   _renderOpenedDrop(label, { text: content, readTtl }) {
     const text = h('p', { class: 'drop-text' }, ...linkify(content));
-    const close = h('button', { class: 'btn btn-sm', type: 'button', 'data-i18n': 'drops.close', text: t('drops.close') });
+    const close = h('button', { class: 'btn btn-sm drop-close', type: 'button', 'data-i18n': 'drops.close', text: t('drops.close') });
+    const reveal = h('button', { class: 'btn btn-sm drop-reveal', type: 'button', 'data-i18n': 'drops.reveal', text: t('drops.reveal') });
     const copy = h('button', {
       class: 'btn btn-sm drop-copy', type: 'button',
       'data-i18n-aria': 'aria.msgCopy', 'aria-label': t('aria.msgCopy'), title: t('aria.msgCopy'),
@@ -205,8 +219,18 @@ export class DropMethods {
     const card = h('div', { class: 'drop-opened', role: 'article' },
       h('div', { class: 'drop-from', text: t('drops.from').replace('{name}', label) }),
       text);
-    card.classList.toggle('concealed', document.hidden || !document.hasFocus());
-    card.addEventListener('click', () => card.classList.remove('concealed'));
+    const conceal = (hidden) => {
+      const active = document.activeElement;
+      card.classList.toggle('concealed', hidden);
+      text.classList.toggle('hidden', hidden);
+      copy.classList.toggle('hidden', hidden);
+      reveal.classList.toggle('hidden', !hidden);
+      if (hidden && (active === copy || text.contains(active))) reveal.focus();
+      if (!hidden && active === reveal) close.focus();
+    };
+    conceal(document.hidden || !document.hasFocus());
+    card._conceal = () => conceal(true);
+    reveal.addEventListener('click', () => conceal(false));
     const remove = () => {
       clearInterval(card._timer);
       content = '';
@@ -239,9 +263,9 @@ export class DropMethods {
         if (secs <= 0) remove();
         else left.textContent = `${secs}s`;
       }, 1000);
-      card.append(h('div', { class: 'drop-actions' }, left, close, copy));
+      card.append(h('div', { class: 'drop-actions' }, left, reveal, close, copy));
     } else {
-      card.append(h('div', { class: 'drop-actions' }, close, copy));
+      card.append(h('div', { class: 'drop-actions' }, reveal, close, copy));
     }
     return card;
   }
