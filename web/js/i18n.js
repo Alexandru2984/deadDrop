@@ -182,10 +182,9 @@ const STRINGS = {
     'aria.callOverlay': 'Call in progress',
     'aria.account': 'Account settings',
     'intro.title': 'What this is',
-    'intro.lead': 'Dead Drop is a browser-based chat for two people, or a small group, '
-      + 'encrypted end to end between your devices. The server introduces you; what you '
-      + 'send travels directly or through a relay that sees only ciphertext, and none of it '
-      + 'is stored anywhere.',
+    'intro.lead': 'Dead Drop encrypts live chat, calls and file transfers between your devices. '
+      + 'Live conversations are not stored by the server. If you leave a note for a saved contact, '
+      + 'the server holds the encrypted note until the contact opens it or it expires.',
     'intro.verifiedTitle': 'Verified, not assumed.',
     'intro.verified': 'Both sides compare a six-emoji safety code before anything can be '
       + 'sent. Until they match, the app refuses to send — which is what separates '
@@ -194,7 +193,7 @@ const STRINGS = {
     'intro.pq': 'Keys are agreed with classical P-256 and ML-KEM-768 together, so that a '
       + 'recording made today is meant to stay closed even to a quantum computer later — '
       + 'a design goal, not a promise anyone can make.',
-    'intro.nothingTitle': 'Nothing kept.',
+    'intro.nothingTitle': 'Minimal account data.',
     'intro.nothing': 'No email, no phone number, no message history, no password on the '
       + 'server — logging in proves the password without sending it. Registration needs an invite.',
     'intro.filesTitle': 'Files without their history.',
@@ -551,10 +550,9 @@ const STRINGS = {
     'aria.callOverlay': 'Apel în desfășurare',
     'aria.account': 'Setările contului',
     'intro.title': 'Ce este',
-    'intro.lead': 'Dead Drop e un chat din browser pentru doi oameni sau un grup mic, '
-      + 'criptat end-to-end între dispozitivele voastre. Serverul vă face cunoștință; ce '
-      + 'trimiteți merge direct sau printr-un relay care vede doar text cifrat și nimic '
-      + 'nu se stochează nicăieri.',
+    'intro.lead': 'Dead Drop criptează conversațiile în timp real, apelurile și transferurile de fișiere '
+      + 'între dispozitivele voastre. Serverul nu păstrează conversațiile în timp real. Dacă lași un mesaj '
+      + 'unui contact salvat, serverul păstrează mesajul criptat până când este deschis sau expiră.',
     'intro.verifiedTitle': 'Verificat, nu presupus.',
     'intro.verified': 'Ambele părți compară un cod de siguranță din șase emoji înainte '
       + 'să se poată trimite ceva. Până când se potrivesc, aplicația refuză să trimită — '
@@ -563,7 +561,7 @@ const STRINGS = {
     'intro.pq': 'Cheile se stabilesc cu P-256 clasic și ML-KEM-768 împreună, astfel încât o '
       + 'înregistrare făcută azi să rămână închisă chiar și pentru un calculator cuantic de '
       + 'mai târziu — un obiectiv de design, nu o promisiune pe care o poate face cineva.',
-    'intro.nothingTitle': 'Nimic păstrat.',
+    'intro.nothingTitle': 'Date minime de cont.',
     'intro.nothing': 'Fără email, fără număr de telefon, fără istoric, fără parolă pe '
       + 'server — autentificarea dovedește parola fără s-o trimită. Înregistrarea cere o invitație.',
     'intro.filesTitle': 'Fișiere fără istoric.',

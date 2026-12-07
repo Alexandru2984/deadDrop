@@ -1990,6 +1990,8 @@ select { cursor: pointer; width: auto; }
 }
 .boot-detail ul { margin: 8px 0 0; padding-left: 1.2em; }
 .boot-detail li { margin: 4px 0; }
+.boot-detail p + p { margin-top: 12px; }
+.boot-detail a { color: var(--accent); }
 .boot-fail { color: var(--danger); max-width: 34rem; text-align: center; }
 .boot-note {
   max-width: 30rem;
