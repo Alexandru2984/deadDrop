@@ -29,6 +29,7 @@ const KEY_STORE = 'identity';
 const TRUST_STORE = 'contacts';
 const DROP_STORE = 'drops';
 const STORES = [KEY_STORE, TRUST_STORE, DROP_STORE];
+const WIPE_PENDING = 'dd_identity_wipe_pending';
 
 const enc = new TextEncoder();
 
@@ -219,10 +220,25 @@ export class IdentityVault {
 }
 
 /** Panic wipes every account and any unassigned legacy records on this origin. */
-export function clearIdentities() {
-  return transact(STORES, 'readwrite', (tx) => {
+export async function clearIdentities() {
+  try { localStorage.setItem(WIPE_PENDING, '1'); } catch { /* storage may be blocked */ }
+  await transact(STORES, 'readwrite', (tx) => {
     for (const name of STORES) tx.objectStore(name).clear();
   });
+  try { localStorage.removeItem(WIPE_PENDING); } catch { /* storage may be blocked */ }
+}
+
+/** Reattempt an interrupted Panic before any saved identity can be restored. */
+export async function finishPendingIdentityWipe() {
+  let owed;
+  try { owed = localStorage.getItem(WIPE_PENDING) === '1'; } catch { /* storage may be blocked */ }
+  if (!owed) return true;
+  try {
+    await clearIdentities();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /* ── Signing ── */

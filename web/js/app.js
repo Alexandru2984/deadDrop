@@ -8,7 +8,7 @@ import { CryptoLayer } from './crypto.js';
 import { PeerConnection } from './peer.js';
 import { MessageManager } from './messages.js';
 import { FileTransferManager, MAX_FILE_SIZE, AUTO_ACCEPT_SIZE, assertFileSizeBinding, safeFileMeta, fileNeedsConsent } from './filetransfer.js';
-import { clearIdentities, normalizeContactLabel } from './identity.js';
+import { clearIdentities, finishPendingIdentityWipe, normalizeContactLabel } from './identity.js';
 import { t, applyI18n, setLang, getLang } from './i18n.js';
 import { sanitizeIceConfig } from './util.js';
 import { checkSupport, probeSignaling, probeRelay } from './support.js';
@@ -261,8 +261,10 @@ class DeadDrop {
       if (!this.el.connectionCheck.open) this._connectionProbe?.abort();
     });
     if (typeof BroadcastChannel === 'function') {
-      this._sessionChannel = new BroadcastChannel('deaddrop-session');
-      this._sessionChannel.addEventListener('message', (event) => this._sharedSessionChanged(event.data));
+      try {
+        this._sessionChannel = new BroadcastChannel('deaddrop-session');
+        this._sessionChannel.addEventListener('message', (event) => this._sharedSessionChanged(event.data));
+      } catch { /* storage events still work where available */ }
     }
     window.addEventListener('storage', (event) => {
       if (!this._sessionChannel && event.key === 'dd_session_event' && event.newValue) {
@@ -2452,6 +2454,9 @@ class DeadDrop {
   async _restoreIdentity() {
     const work = this._workScope();
     const generation = this._identityGeneration;
+    const cleared = await finishPendingIdentityWipe();
+    if (!work.current() || this._identityGeneration !== generation) return;
+    if (!cleared) this.vault = null;
     const identity = await this.vault?.loadIdentity().catch(() => null);
     if (!work.current() || this._identityGeneration !== generation) return;
     this.identity = identity ?? null;
