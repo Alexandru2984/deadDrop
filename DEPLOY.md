@@ -452,6 +452,14 @@ restricted as `data/` itself: root-only, mode 0700.
 
 ## 8. Releasing
 
+The scoped-storage upgrade adds a private, per-account seed to `users.json`
+on the first start. Take a verified account backup before promoting it.
+Earlier binaries can read that file but can discard the seed when they write
+account changes. A rollback to a pre-upgrade binary needs a maintenance plan
+for those writes. If a seed is lost, the browser creates a new local scope
+for that account and the previous saved contacts and offline keys become
+unavailable through the app.
+
 The version lives in `version.go` and nowhere else. To cut a release: bump it,
 give it a `CHANGELOG.md` entry headed `## X.Y.Z — date`, commit, push, wait for
 CI, deploy, then tag:
