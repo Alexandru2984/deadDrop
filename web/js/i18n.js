@@ -825,6 +825,11 @@ export function applyI18n() {
 }
 
 function detect() {
+  const url = globalThis.location;
+  if (url?.pathname === '/') {
+    const requested = new URLSearchParams(url.search).get('lang');
+    if (requested === 'en' || requested === 'ro') return requested;
+  }
   try {
     const saved = localStorage.getItem('dd_lang');
     if (saved && STRINGS[saved]) return saved;

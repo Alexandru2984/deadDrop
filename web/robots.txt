@@ -11,6 +11,7 @@
 
 User-agent: *
 Allow: /$
+Allow: /ro.html
 Allow: /about.html
 Allow: /about.ro.html
 Allow: /guide.html

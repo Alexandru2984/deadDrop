@@ -1081,7 +1081,7 @@ for (const vp of VIEWPORTS) {
 // The standalone pages carry the security explanations and the integrity
 // checker. They are reached from the app but never exercised by any other
 // suite, so nothing would notice them breaking on a phone.
-for (const page of ['about.html', 'about.ro.html', 'guide.html', 'guide.ro.html', 'verify.html', 'verify.ro.html']) {
+for (const page of ['ro.html', 'about.html', 'about.ro.html', 'guide.html', 'guide.ro.html', 'verify.html', 'verify.ro.html']) {
   for (const vp of VIEWPORTS) {
     await emulatePhone(vp);
     await sessionSend('Page.navigate', { url: `${BASE}/${page}` });
@@ -1106,6 +1106,13 @@ const roVerdict = await waitFor(async () => {
   return /^✓ Toate cele \d+ răspunsuri/.test(text) ? text : false;
 }, { timeout: 30000 });
 ok(roVerdict, `the Romanian verifier checks every file and says so in Romanian (${roVerdict || 'no verdict'})`);
+
+await sessionSend('Page.navigate', { url: `${BASE}/ro.html` });
+ok(await waitFor(() => sessionEval(`document.querySelector('.entry-link')?.getAttribute('href') === '/?lang=ro'`)),
+  'the public Romanian entry page opens the localized app');
+await sessionSend('Page.navigate', { url: `${BASE}/?lang=ro` });
+ok(await waitFor(() => sessionEval(`document.documentElement.lang === 'ro'`)),
+  'the explicit language takes precedence over the existing browser preference');
 
 await sessionSend('Emulation.clearDeviceMetricsOverride');
 await sessionSend('Emulation.setEmulatedMedia', { features: [] });

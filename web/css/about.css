@@ -6,6 +6,8 @@
 .doc h2 { color: var(--text); font-size: 17px; margin: 28px 0 10px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
 .doc p, .doc li { color: var(--text); font-size: 14px; line-height: 1.7; }
 .doc ul { margin: 8px 0 8px 20px; }
+.doc ol { margin: 8px 0 8px 22px; }
+.doc .entry-link { display: inline-flex; min-height: 44px; align-items: center; white-space: normal; }
 .doc li { margin: 4px 0; }
 .doc .lead { color: var(--dim); margin-bottom: 8px; }
 .doc a { color: var(--accent); }

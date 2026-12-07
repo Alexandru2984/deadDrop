@@ -48,7 +48,7 @@ for (const page of pages) {
 
 console.log('\nwhat is meant to be found, and what is not');
 
-const indexable = { 'index.html': true, 'about.html': true, 'about.ro.html': true, 'guide.html': true, 'guide.ro.html': true, 'verify.html': false, 'verify.ro.html': false, '404.html': false };
+const indexable = { 'index.html': true, 'ro.html': true, 'about.html': true, 'about.ro.html': true, 'guide.html': true, 'guide.ro.html': true, 'verify.html': false, 'verify.ro.html': false, '404.html': false };
 for (const [page, wanted] of Object.entries(indexable)) {
   const html = read(page);
   const blocked = /<meta\s+name="robots"[^>]*content="[^"]*noindex/i.test(html);
@@ -56,7 +56,7 @@ for (const [page, wanted] of Object.entries(indexable)) {
     `${page} is ${wanted ? 'indexable' : 'kept out of search'}`);
 }
 
-for (const page of ['index.html', 'about.html', 'about.ro.html', 'guide.html', 'guide.ro.html']) {
+for (const page of Object.keys(indexable).filter((page) => indexable[page])) {
   const html = read(page);
   const desc = /<meta\s+name="description"\s+content="([^"]+)"/.exec(html)?.[1] ?? '';
   ok(desc.length >= 80 && desc.length <= 320,
@@ -102,6 +102,10 @@ console.log('\nthe security page in both languages');
     `and it carries the same sections, points and steps in both (${count(gen, 'h2')}/${count(gro, 'h2')}, ${count(gen, 'li')}/${count(gro, 'li')}, ${count(gen, 'p')}/${count(gro, 'p')})`);
   // Each guide is reached from the app and from the security page in its language.
   const index = read('index.html');
+  const homeRo = read('ro.html');
+  ok(alt(index, 'ro', OURS + '/ro.html') && alt(homeRo, 'en', OURS + '/')
+    && /<html lang="ro">/.test(homeRo) && homeRo.includes('href="/?lang=ro"'),
+    'the Romanian landing page is linked as an alternate and opens the app in Romanian');
   ok(/href="\/guide\.html"[^>]*data-i18n-href="guide\.href"/.test(index) && /href="\/guide\.html"/.test(en) && /href="\/guide\.ro\.html"/.test(ro),
     'the home page and both security pages link to the guide');
   // The Romanian verifier must run the same check: same script, same ids.
@@ -144,7 +148,8 @@ ok(/Sitemap:\s*https:\/\/\S+sitemap\.xml/.test(robots), 'robots.txt points at th
 const sitemap = read('sitemap.xml');
 const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
 ok(locs.length > 0, `the sitemap lists ${locs.length} URL(s)`);
-ok(locs.every((u) => u.startsWith(OURS)), 'every sitemap URL is on this origin');
+ok(locs.every((u) => new URL(u).origin === OURS), 'every sitemap URL is on this origin');
+ok(locs.includes(OURS + '/') && locs.includes(OURS + '/ro.html'), 'both landing pages are discoverable');
 // A sitemap that advertises a page robots.txt forbids is a contradiction a
 // crawler resolves by trusting neither.
 ok(!locs.some((u) => u.endsWith('/verify.html')),

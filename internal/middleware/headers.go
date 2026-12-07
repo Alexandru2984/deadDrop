@@ -11,6 +11,7 @@ import (
 // the API; the code and assets behind the pages; and whatever is not found.
 var indexable = map[string]bool{
 	"/":              true,
+	"/ro.html":       true,
 	"/about.html":    true,
 	"/about.ro.html": true,
 	"/guide.html":    true,

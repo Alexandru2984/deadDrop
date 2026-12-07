@@ -37,6 +37,7 @@ function atomicWrite(path, data) {
 // are not SRI-coverable; SHA256SUMS records them for independent verification.)
 const SRI_TARGETS = {
   'index.html': ['css/style.css', 'js/boot.js', 'js/app.js'],
+  'ro.html': ['css/style.css', 'css/about.css'],
   'about.html': ['css/style.css', 'css/about.css'],
   'about.ro.html': ['css/style.css', 'css/about.css'],
   'guide.html': ['css/style.css', 'css/about.css', 'js/clean.js'],
