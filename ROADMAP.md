@@ -14,3 +14,10 @@ Work starts with account isolation and deployment integrity, then moves through 
 | 8. Operational readiness | Staging from attested builds, independently obtained manifest, verified restore and rollback, TURN probe and aggregated service metrics. | Restore and rollback work from a clean environment. A broken relay is reported separately from a healthy HTTP service. Metrics contain no user or room identifiers. |
 
 Public source changes and VPS activation are recorded independently. The deploy target is the verified commit, and the post-deploy check compares the served asset manifest with that commit.
+
+## Current delivery
+
+- Account-scoped storage, guest link management, interrupted collection recovery, connection diagnostics, local contact search and active-file consent are implemented. The mobile browser suite covers 320 px layouts and a shortened viewport for the software keyboard.
+- The Romanian public entry page has its own canonical URL, reciprocal language annotations and sitemap coverage. The linked app opens in Romanian.
+- The explicit Dead Drop Tunnel route has passed local config validation and nginx certificate verification. Activating it on the shared connector needs a maintenance decision because existing WebSocket and TCP streams can disconnect.
+- Remaining implementation includes transport recovery while already in a call, offline retry after the tab is closed, screen-reader checks on actual mobile devices, encrypted reactions, per-conversation expiry, protected contact import, call-device preview and selection, and a staging restore and rollback drill. Narrower deployment credentials need a credential with access limited to this repository.
