@@ -29,6 +29,10 @@ export class AuthMethods {
     this.identity = null;
     this._identityGeneration = (this._identityGeneration || 0) + 1;
     this.vault = validStorageScope(scope) ? new IdentityVault(scope) : null;
+    this.el.contactsList.replaceChildren();
+    this.el.contactsQuery.value = '';
+    this.el.contactsQuery.classList.add('hidden');
+    this.el.contactsNoMatches.classList.add('hidden');
   }
 
   _notifySessionChange(action) {

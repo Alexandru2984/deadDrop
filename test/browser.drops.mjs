@@ -239,6 +239,19 @@ ok(texts && texts.join('|') === [1, 2, 3].map((n) => `note ${n} ${suffix}`).join
 await bob.eval(`document.querySelector('.drop-opened .drop-close').click(); true`);
 ok(await bob.eval(`document.querySelectorAll('.drop-opened').length === 2`), 'and one can be closed, which takes it off the screen');
 
+await bob.eval(`document.querySelector('#settings-btn').click(); true`);
+ok(await waitFor(() => bob.eval(`!document.querySelector('#contacts-query').classList.contains('hidden')`)),
+  'search is offered when saved contacts are available');
+const contactSearch = (text) => bob.eval(`(() => {
+  const search = document.querySelector('#contacts-query');
+  search.value = ${JSON.stringify(text)};
+  search.dispatchEvent(new Event('input'));
+  return document.querySelectorAll('.contact-row:not(.hidden)').length;
+})()`);
+ok(await contactSearch('ALICE') === 1 && await contactSearch('no matching name') === 0,
+  'search filters saved contacts in the browser');
+await bob.eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`);
+
 console.log('\nwhat a panic wipe leaves');
 await leave(`after the wipe ${suffix}`);
 await waitFor(() => alice.eval(`document.querySelector('#drops-text').value === ''`), { timeout: 15000 });

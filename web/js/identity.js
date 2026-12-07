@@ -86,6 +86,10 @@ export function validStorageScope(scope) {
   return typeof scope === 'string' && /^[0-9a-f]{32}\.[0-9a-f]{32}$/.test(scope);
 }
 
+export function normalizeContactLabel(label) {
+  return String(label).trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
 function asIdentity(record) {
   if (!record?.privateKey || !record?.publicKeyRaw || typeof record.generation !== 'string') return null;
   return { privateKey: record.privateKey, publicKeyRaw: new Uint8Array(record.publicKeyRaw), generation: record.generation };

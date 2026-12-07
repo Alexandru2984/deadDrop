@@ -6,6 +6,7 @@
 
 import { t } from './i18n.js';
 import { h, keptQuestion } from './app-shared.js';
+import { normalizeContactLabel } from './identity.js';
 
 export class VerifyMethods {
   /* ── Per-peer verification bar ──
@@ -199,24 +200,30 @@ export class VerifyMethods {
     this._offerToSaveContact(peerId, s);
   }
 
-  _offerToSaveContact(peerId, s) {
+  async _offerToSaveContact(peerId, s) {
     const vault = this.vault;
     const identity = this.identity;
     if (!vault || !identity) return;
-    const label = window.prompt(t('contact.savePrompt'), s.label);
-    if (label === null) return;
+    const input = window.prompt(t('contact.savePrompt'), s.label);
+    if (input === null) return;
+    const label = (input.trim() || s.label).slice(0, 40);
     const current = () => !this._wiping && this.peers.get(peerId) === s && this.identity === identity;
-    vault.pinContact(s.identityFp, label.trim() || s.label, identity.generation, current)
-      .then(() => {
-        if (!current()) return;
-        s.knownContact = { fingerprint: s.identityFp, label };
-        s.label = label.trim() || s.label;
-        this._renderSystem(`🔖 ${s.label} ${t('contact.saved')}`);
-        this._refreshRoomState();
-        if (s.pendingInbox) this._storeOutbox(peerId, s);
-        this._maybeOpenInbox(peerId);
-      })
-      .catch(() => { if (current()) this._renderSystem(t('contact.saveFailed')); });
+    try {
+      const query = normalizeContactLabel(label);
+      const alreadyUsed = (await vault.listContacts()).some((contact) =>
+        contact.fingerprint !== s.identityFp && normalizeContactLabel(contact.label) === query);
+      if (!current() || (alreadyUsed && !window.confirm(t('contact.differentKey')))) return;
+      await vault.pinContact(s.identityFp, label, identity.generation, current);
+      if (!current()) return;
+      s.knownContact = { fingerprint: s.identityFp, label };
+      s.label = label;
+      this._renderSystem(`🔖 ${s.label} ${t('contact.saved')}`);
+      this._refreshRoomState();
+      if (s.pendingInbox) this._storeOutbox(peerId, s);
+      this._maybeOpenInbox(peerId);
+    } catch {
+      if (current()) this._renderSystem(t('contact.saveFailed'));
+    }
   }
 
   /* ── QR safety-code verification ──

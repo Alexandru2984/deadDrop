@@ -8,7 +8,7 @@ import { CryptoLayer } from './crypto.js';
 import { PeerConnection } from './peer.js';
 import { MessageManager } from './messages.js';
 import { FileTransferManager, MAX_FILE_SIZE, AUTO_ACCEPT_SIZE, assertFileSizeBinding, safeFileMeta } from './filetransfer.js';
-import { clearIdentities } from './identity.js';
+import { clearIdentities, normalizeContactLabel } from './identity.js';
 import { t, applyI18n, setLang, getLang } from './i18n.js';
 import { sanitizeIceConfig } from './util.js';
 import { checkSupport, probeSignaling, probeRelay } from './support.js';
@@ -125,6 +125,8 @@ class DeadDrop {
       currentPass:  $('#current-pass'),
       contactsToggle: $('#contacts-toggle'),
       contactsList: $('#contacts-list'),
+      contactsQuery: $('#contacts-query'),
+      contactsNoMatches: $('#contacts-no-matches'),
       duressPass:   $('#duress-pass'),
       setDuressBtn: $('#set-duress-btn'),
       newPass: $('#new-pass'),
@@ -279,6 +281,7 @@ class DeadDrop {
       }
     });
     this.el.contactsToggle.addEventListener('change', (e) => this._setContactsEnabled(e.target.checked));
+    this.el.contactsQuery.addEventListener('input', () => this._filterContacts());
     this.el.setDuressBtn.addEventListener('click', () => this._setDuress());
     this.el.changePassBtn.addEventListener('click', () => this._changePassword());
     this.el.genPassBtn.addEventListener('click', () => {
@@ -2459,6 +2462,8 @@ class DeadDrop {
     const box = this.el.contactsList;
     if (!box) return;
     box.replaceChildren();
+    this.el.contactsQuery.classList.add('hidden');
+    this.el.contactsNoMatches.classList.add('hidden');
     const status = h('p', {
       class: 'account-hint',
       text: this.identity ? t('contacts.on') : t('contacts.off'),
@@ -2489,10 +2494,26 @@ class DeadDrop {
       });
       box.append(h('div', { class: 'contact-row' },
         h('span', { class: 'contact-name', text: contact.label || '—' }),
-        h('code', { class: 'contact-fp', text: contact.fingerprint.slice(0, 16) }),
+        h('code', { class: 'contact-fp', title: contact.fingerprint, text: contact.fingerprint.slice(0, 16) }),
         forget,
       ));
     }
+    this.el.contactsQuery.classList.remove('hidden');
+    this._filterContacts();
+  }
+
+  _filterContacts() {
+    const query = normalizeContactLabel(this.el.contactsQuery.value);
+    const rows = [...this.el.contactsList.querySelectorAll('.contact-row')];
+    let matches = 0;
+    for (const row of rows) {
+      const label = normalizeContactLabel(row.querySelector('.contact-name').textContent);
+      const fingerprint = row.querySelector('.contact-fp').title;
+      const match = label.includes(query) || fingerprint.includes(query);
+      row.classList.toggle('hidden', !match);
+      if (match) matches++;
+    }
+    this.el.contactsNoMatches.classList.toggle('hidden', rows.length === 0 || matches > 0);
   }
 
   async _panicWipe() {

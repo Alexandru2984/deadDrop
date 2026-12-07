@@ -252,7 +252,7 @@ const views = {
     document.querySelector('#chat-wrap').classList.add('hidden');
     document.querySelector('#landing').classList.remove('hidden');
     document.querySelector('#account-panel').classList.remove('hidden');
-    document.querySelector('.prefs').open = true; true`,
+    document.querySelector('#privacy-prefs').open = true; true`,
   'sign-in': `
     document.querySelector('#landing').classList.add('hidden');
     document.querySelector('#auth').classList.remove('hidden'); true`,
@@ -270,7 +270,7 @@ for (const theme of ['dark', 'light']) {
   await peer.eval(`
     document.querySelector('#auth').classList.add('hidden');
     document.querySelector('#account-panel').classList.add('hidden');
-    document.querySelector('.prefs').open = false;
+    document.querySelector('#privacy-prefs').open = false;
     document.querySelector('#chat-wrap').classList.remove('hidden'); true`);
 }
 ok(lowContrast.length === 0,

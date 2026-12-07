@@ -490,6 +490,7 @@ h1, h2, .auth-hint, .account-hint, .verify-hint {
 .prefs[open] summary { margin-bottom: 4px; }
 .connection-results { margin: 8px 0 0; padding-inline-start: 20px; font-size: 13px; line-height: 1.65; }
 #connection-check-run { min-height: 44px; margin-top: 8px; }
+#connection-check:not([open]) > :not(summary) { display: none; }
 
 /* ── Messages left for an offline contact ── */
 

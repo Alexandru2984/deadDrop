@@ -1013,7 +1013,8 @@ for (const vp of VIEWPORTS) {
       document.querySelector('#auth').classList.add('hidden');
       document.querySelector('#landing').classList.remove('hidden');
       document.querySelector('#account-panel').classList.remove('hidden');
-      document.querySelector('.prefs').open = true;
+      document.querySelector('#privacy-prefs').open = true;
+      document.querySelector('#connection-check').open = true;
       const msg = document.querySelector('#duress-msg');
       msg.textContent = 'Parola-capcană trebuie să fie diferită de parola reală';
       msg.classList.remove('hidden');
@@ -1025,7 +1026,8 @@ for (const vp of VIEWPORTS) {
     await sessionEval(`
       document.querySelector('#account-panel').classList.add('hidden');
       document.querySelector('#duress-msg').classList.add('hidden');
-      document.querySelector('.prefs').open = false; true`);
+      document.querySelector('#privacy-prefs').open = false;
+      document.querySelector('#connection-check').open = false; true`);
   }
   await sessionEval(`
     document.documentElement.lang === 'en' || document.querySelector('#lang-btn').click();
@@ -1059,7 +1061,7 @@ for (const vp of VIEWPORTS) {
     const landing = document.querySelector('#landing');
     const chat = document.querySelector('#chat-wrap');
     const panel = document.querySelector('#account-panel');
-    const prefs = document.querySelector('.prefs');
+    const prefs = document.querySelector('#privacy-prefs');
     chat.classList.add('hidden');
     landing.classList.remove('hidden');
     panel.classList.remove('hidden');
