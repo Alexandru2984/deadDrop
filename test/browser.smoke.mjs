@@ -268,6 +268,34 @@ await sessionEval(`document.querySelector('.lang-btn').click(); true`);
 ok(hrefEn === '/about.html' && hrefRo === '/about.ro.html',
   `the security page link follows the interface language (${hrefEn} / ${hrefRo})`);
 
+await sessionEval(`document.querySelector('#safety-practice summary').click(); true`);
+ok(await waitFor(() => sessionEval(`document.querySelector('#practice-own').textContent.split(' ').length === 6`)),
+  'the visitor can start a six-symbol practice round without signing in');
+const practice = await sessionEval(`(() => {
+  const same = document.querySelector('#practice-own').textContent === document.querySelector('#practice-peer').textContent;
+  const feedback = document.querySelector('#practice-feedback');
+  document.querySelector(same ? '#practice-differ' : '#practice-match').click();
+  const wrong = feedback.dataset.i18n;
+  document.querySelector(same ? '#practice-match' : '#practice-differ').click();
+  const correct = feedback.dataset.i18n;
+  document.querySelector('#lang-btn').click();
+  const translated = document.documentElement.lang === 'ro' && feedback.textContent.includes('cameră reală');
+  document.querySelector('#lang-btn').click();
+  document.querySelector('#practice-next').click();
+  document.querySelector('#safety-practice summary').click();
+  return wrong === 'practice.tryAgain' && correct === (same ? 'practice.confirm' : 'practice.reject')
+    && translated && feedback.textContent === '';
+})()`);
+ok(practice, 'practice gives feedback for both choices, translates it and resets for another round');
+ok(await sessionEval(`(() => {
+  const password = document.querySelector('#auth-pass');
+  const button = document.querySelector('#show-auth-pass');
+  button.click();
+  const visible = password.type === 'text';
+  window.dispatchEvent(new Event('blur'));
+  return visible && password.type === 'password';
+})()`), 'the password can be revealed and is concealed on blur');
+
 // A failed login says so in the interface's words, not the server's
 // lower-case English.
 await sessionEval(`

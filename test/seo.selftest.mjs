@@ -34,7 +34,7 @@ const OURS = 'https://dead.micutu.com';
 for (const page of pages) {
   const html = read(page);
   const loaded = [...html.matchAll(/\s(?:src|href)="(https?:\/\/[^"]+)"/g)].map((m) => m[1]);
-  const foreign = loaded.filter((u) => !u.startsWith(OURS));
+  const foreign = loaded.filter((u) => new URL(u).origin !== OURS);
   ok(foreign.length === 0, `${page} loads nothing from another origin${foreign.length ? ': ' + foreign.join(', ') : ''}`);
 
   // The usual suspects, by name, so a future paste is caught even if it is
@@ -72,6 +72,12 @@ for (const page of ['index.html', 'about.html', 'about.ro.html', 'guide.html', '
   try { parsed = JSON.parse(ld); } catch { /* reported below */ }
   ok(parsed && parsed['@context'] === 'https://schema.org' && parsed['@type'],
     `${page} carries parseable structured data (${parsed?.['@type'] ?? 'invalid'})`);
+  if (page === 'index.html') {
+    ok(desc === parsed?.description
+      && html.includes(`property="og:description" content="${desc}"`)
+      && html.includes(`name="twitter:description" content="${desc}"`),
+    'the home page and social cards describe the same features');
+  }
 }
 
 console.log('\nthe security page in both languages');
