@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -223,17 +224,40 @@ func (s *Store) DeleteAccount(account string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	failed := false
 	for id, e := range s.drops {
 		if e.account == account {
-			s.removeLocked(id)
+			e.Expires = s.now().Unix()
+			if err := s.removeLocked(id); err != nil {
+				failed = true
+			}
 		}
+	}
+	if failed {
+		log.Print("[drops] account cleanup could not remove every box; will retry")
 	}
 }
 
-func (s *Store) removeLocked(id string) {
+func (s *Store) removeLocked(id string) error {
 	e, ok := s.drops[id]
 	if !ok {
-		return
+		return nil
+	}
+	if s.root != nil {
+		if err := s.root.Remove(id + ".json"); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		// Commit the directory change before acknowledging a collection.
+		// Keep the in-memory entry on failure so deletion can be retried.
+		dir, err := s.root.Open(".")
+		if err != nil {
+			return err
+		}
+		err = dir.Sync()
+		_ = dir.Close()
+		if err != nil {
+			return err
+		}
 	}
 	delete(s.drops, id)
 	s.total -= e.size()
@@ -244,9 +268,7 @@ func (s *Store) removeLocked(id string) {
 			s.byAccount[e.account]--
 		}
 	}
-	if s.root != nil {
-		_ = s.root.Remove(id + ".json")
-	}
+	return nil
 }
 
 // Put leaves a box. A name already in use is refused rather than replaced:
@@ -298,9 +320,11 @@ func (s *Store) Take(id string) (box, iv string, err error) {
 	if !ok {
 		return "", "", errNotFound
 	}
-	s.removeLocked(id)
 	if e.Expires <= s.now().Unix() {
 		return "", "", errNotFound
+	}
+	if err := s.removeLocked(id); err != nil {
+		return "", "", err
 	}
 	return e.Box, e.IV, nil
 }
@@ -309,16 +333,22 @@ func (s *Store) Take(id string) (box, iv string, err error) {
 func (s *Store) Sweep() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.now())
+	if !s.sweepLocked(s.now()) {
+		log.Print("[drops] expiration cleanup could not remove every box; will retry")
+	}
 }
 
-func (s *Store) sweepLocked(now time.Time) {
+func (s *Store) sweepLocked(now time.Time) bool {
+	ok := true
 	cutoff := now.Unix()
 	for id, e := range s.drops {
 		if e.Expires <= cutoff {
-			s.removeLocked(id)
+			if err := s.removeLocked(id); err != nil {
+				ok = false
+			}
 		}
 	}
+	return ok
 }
 
 // Reap sweeps once a minute, for as long as the process runs.
@@ -473,8 +503,13 @@ func (s *Store) TakeHandler(who Principal) http.HandlerFunc {
 			return
 		}
 		box, iv, err := s.Take(body.ID)
-		if err != nil {
+		if errors.Is(err, errNotFound) {
 			jsonErr(w, "not found", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			log.Print("[drops] collection could not remove its box")
+			jsonErr(w, "could not collect message", http.StatusServiceUnavailable)
 			return
 		}
 		jsonOK(w, map[string]any{"box": box, "iv": iv})

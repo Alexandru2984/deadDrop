@@ -134,6 +134,45 @@ func TestBoxesSurviveARestartAndExpire(t *testing.T) {
 	}
 }
 
+func TestCollectionWaitsForDeletion(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("alice", idA, testBox, testIV, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	// Close the filesystem handle to simulate a deletion failure.
+	if err := s.root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	take := s.TakeHandler(asAccount("bob"))
+	request := map[string]string{"id": idA}
+	if w := call(t, take, request); w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), testBox) {
+		t.Fatalf("take with unavailable storage: %d %s", w.Code, w.Body.String())
+	}
+	if got := s.Present([]string{idA}); len(got) != 1 || s.byAccount["alice"] != 1 {
+		t.Fatalf("failed deletion lost the box or its quota: %v", got)
+	}
+	s.root, err = os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.root.Close()
+	if w := call(t, take, request); w.Code != http.StatusOK {
+		t.Fatalf("take after recovery: %d %s", w.Code, w.Body.String())
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.root.Close()
+	if reopened.Count() != 0 {
+		t.Fatal("collected box reappeared after reopening storage")
+	}
+}
+
 func TestDropRefusals(t *testing.T) {
 	s, _ := Open("")
 	put := s.PutHandler(asAccount("alice"))
