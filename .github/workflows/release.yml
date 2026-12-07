@@ -98,7 +98,10 @@ jobs:
           gover=$(go env GOVERSION)
           {
             printf '\n**Checking these binaries.** Each was built by this repository'"'"'s release workflow from the tagged commit, which a signed attestation in Sigstore'"'"'s public log states:\n\n'
+            # Markdown backticks in generated notes are literal.
+            # shellcheck disable=SC2016
             printf '```\ngh attestation verify deaddrop-linux-amd64 --repo %s\nsha256sum -c SHA256SUMS\n```\n\n' "$GITHUB_REPOSITORY"
+            # shellcheck disable=SC2016
             printf 'The build is reproducible: at this tag, with %s, `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" ./cmd/server/` gives the same bytes. `deaddrop version` prints the client it serves: `%s`.\n' "$gover" "$bundle"
           } >> "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"

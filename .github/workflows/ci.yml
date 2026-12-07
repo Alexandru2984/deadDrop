@@ -66,9 +66,9 @@ jobs:
             "FuzzRelayEnvelope ./internal/signaling/" \
             "FuzzValidateRoomCode ./internal/signaling/" \
             "FuzzParseProxyLine ./internal/middleware/"; do
-            set -- $target
-            echo "── $1"
-            go test -run '^$' -fuzz "$1" -fuzztime 30s "$2"
+            read -r name package <<< "$target"
+            echo "── $name"
+            go test -run '^$' -fuzz "$name" -fuzztime 30s "$package"
           done
 
       - name: Git history secret scan
@@ -253,9 +253,10 @@ jobs:
       - name: Mint invites
         id: invites
         run: |
-          echo "a=$(./deaddrop invite)" >> "$GITHUB_OUTPUT"
-          echo "b=$(./deaddrop invite)" >> "$GITHUB_OUTPUT"
-          echo "c=$(./deaddrop invite)" >> "$GITHUB_OUTPUT"
+          a=$(./deaddrop invite)
+          b=$(./deaddrop invite)
+          c=$(./deaddrop invite)
+          printf 'a=%s\nb=%s\nc=%s\n' "$a" "$b" "$c" >> "$GITHUB_OUTPUT"
 
       - name: Run ${{ matrix.name }}
         env:
@@ -326,7 +327,8 @@ jobs:
           done
           curl -sf http://localhost:18480/api/health
           test "$(docker inspect --format '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}}' deaddrop-app-1)" = "65532:65532 true"
-          test -z "$(docker inspect --format '{{json .NetworkSettings.Ports}}' deaddrop-app-1 | tr -d '{}null')"
+          ports=$(docker inspect --format '{{json .NetworkSettings.Ports}}' deaddrop-app-1)
+          case "$ports" in null|'{}') ;; *) exit 1 ;; esac
 
       # Without a relay nobody on the default settings connects at all, and the
       # kit's once could not start: the image's binary carries a file
@@ -468,9 +470,10 @@ jobs:
       - name: Mint invites
         id: invites
         run: |
-          echo "a=$(./deaddrop invite)" >> "$GITHUB_OUTPUT"
-          echo "b=$(./deaddrop invite)" >> "$GITHUB_OUTPUT"
-          echo "c=$(./deaddrop invite)" >> "$GITHUB_OUTPUT"
+          a=$(./deaddrop invite)
+          b=$(./deaddrop invite)
+          c=$(./deaddrop invite)
+          printf 'a=%s\nb=%s\nc=%s\n' "$a" "$b" "$c" >> "$GITHUB_OUTPUT"
 
       # One session, so nothing here can be refused for concurrency. Whatever
       # else happens, this answers whether the client runs on WebKit at all.
