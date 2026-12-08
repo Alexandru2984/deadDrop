@@ -21,6 +21,12 @@ import { CallMethods } from './app-calls.js';
 import { DropMethods } from './app-drops.js';
 import { bindSafetyPractice } from './practice.js';
 
+const REACTION_CHOICES = new Map([
+  ['thumbs', ['👍', 'reaction.thumbs']],
+  ['heart', ['❤️', 'reaction.heart']],
+  ['laugh', ['😂', 'reaction.laugh']],
+]);
+
 class DeadDrop {
   constructor() {
     this.username = null;
@@ -147,6 +153,7 @@ class DeadDrop {
       coverToggle: $('#cover-toggle'),
       scrubToggle: $('#scrub-toggle'),
       typingToggle: $('#typing-toggle'),
+      reactionsToggle: $('#reactions-toggle'),
       ringToggle: $('#ring-toggle'),
       replyBar: $('#reply-bar'),
       jumpNew: $('#jump-new'),
@@ -311,6 +318,7 @@ class DeadDrop {
     this.el.coverToggle.checked = this._coverEnabled;
     this.el.scrubToggle.checked = getPref('scrubMetadata');
     this.el.typingToggle.checked = getPref('typingIndicator');
+    this.el.reactionsToggle.checked = getPref('reactions');
     this.el.ringToggle.checked = getPref('callRing');
     this.el.idleSelect.value = String(getPref('idleLockMinutes'));
     this.el.themeSelect.value = getPref('theme');
@@ -325,6 +333,7 @@ class DeadDrop {
     this.el.idleSelect.toggleAttribute('data-off', this.el.idleSelect.value === '0');
     this.el.scrubToggle.addEventListener('change', (e) => setPref('scrubMetadata', e.target.checked));
     this.el.typingToggle.addEventListener('change', (e) => setPref('typingIndicator', e.target.checked));
+    this.el.reactionsToggle.addEventListener('change', (e) => setPref('reactions', e.target.checked));
     this.el.ringToggle.addEventListener('change', (e) => setPref('callRing', e.target.checked));
     this.el.idleSelect.addEventListener('change', (e) => {
       const minutes = Number.parseInt(e.target.value, 10);
@@ -1296,6 +1305,7 @@ class DeadDrop {
         this._refreshRoomState();
         this.el.msgInput.focus();
         this._maybeOpenInbox(peerId);
+        if (this.el.reactionsToggle.checked) this._sendBestEffort(s.conn, { type: 'reaction-support' });
         break;
       case 'rekeyed':
         if (!s) return;
@@ -1355,7 +1365,8 @@ class DeadDrop {
     }
 
     if (!current()) return;
-    this._renderMsg(id, text, true, ttl, burn, null, null, reply?.key);
+    const sent = this._renderMsg(id, text, true, ttl, burn, null, null, reply?.key);
+    sent.reactionRecipients = new Set(targets.map(([peerId]) => peerId));
     this._cancelReply();
     this.el.msgInput.value = '';
     this._fitComposer();
@@ -1375,6 +1386,23 @@ class DeadDrop {
       case 'typing':
         this._showTyping(peerId);
         break;
+
+      case 'reaction-support':
+        s.acceptsReactions = true;
+        if (this.el.reactionsToggle.checked) {
+          for (const entry of this.msgMgr.messages.values()) {
+            if (entry.peerId === peerId) entry.element?.querySelector('.msg-react')?.classList.remove('hidden');
+          }
+        }
+        break;
+
+      case 'reaction': {
+        if (!this.el.reactionsToggle.checked || !s.acceptsReactions || !this._validMessageID(msg.id)
+          || (msg.choice !== '' && !REACTION_CHOICES.has(msg.choice))) break;
+        const entry = this.msgMgr.messages.get(this._messageKey(null, msg.id));
+        if (entry?.reactionRecipients?.has(peerId)) this._showReaction(entry, peerId, msg.choice);
+        break;
+      }
 
       case 'chat': {
         if (!this._validMessageID(msg.id) || !this._validEncryptedPayload(msg)) return;
@@ -2001,7 +2029,7 @@ class DeadDrop {
   }
 
   /** Reply to any message; copy a text; delete for everyone, one's own. */
-  _msgActions(bubble, key, mine, copyable = false) {
+  _msgActions(bubble, key, mine, copyable = false, peerId = null) {
     const button = (cls, icon, label, onClick) => {
       const btn = h('button', {
         class: cls, type: 'button', text: icon,
@@ -2014,9 +2042,16 @@ class DeadDrop {
       });
       return btn;
     };
+    const react = !mine && copyable && this.el.reactionsToggle.checked
+      ? button('msg-react', '🙂', 'reaction.add', () => this._toggleReactionPicker(key, react)) : null;
+    if (react) {
+      react.setAttribute('aria-expanded', 'false');
+      react.classList.toggle('hidden', !this.peers.get(peerId)?.acceptsReactions);
+    }
     const actions = h('div', { class: 'msg-actions' },
       button('msg-reply', '↩️', 'aria.msgReply', () => this._startReply(key)),
       copyable && button('msg-copy', '📋', 'aria.msgCopy', () => this._copyMessage(key)),
+      react,
       // Destroying it locally tells every verified peer to drop their copy.
       mine && button('msg-del', '🗑️', 'aria.msgDelete', () => this.msgMgr.destroy(key)),
     );
@@ -2031,6 +2066,54 @@ class DeadDrop {
       if (open) bubble.scrollIntoView({ block: 'nearest' });
     });
     return actions;
+  }
+
+  _toggleReactionPicker(key, opener) {
+    const entry = this.msgMgr.messages.get(key);
+    const peer = this.peers.get(entry?.peerId);
+    if (!entry || !peer?.acceptsReactions || !this.el.reactionsToggle.checked) return;
+    const bubble = entry.element;
+    const existing = bubble.querySelector('.msg-reaction-picker');
+    opener.setAttribute('aria-expanded', String(!existing));
+    bubble.classList.add('actions-open');
+    if (existing) { existing.remove(); return; }
+    const picker = h('div', { class: 'msg-reaction-picker', role: 'group',
+      'aria-label': t('reaction.add'), 'data-i18n-aria': 'reaction.add' });
+    for (const [choice, [emoji, label]] of REACTION_CHOICES) {
+      const active = entry.reactions?.get(null) === choice;
+      const button = h('button', { type: 'button', class: 'btn btn-sm', text: emoji,
+        'aria-label': t(label), 'data-i18n-aria': label, 'aria-pressed': String(active) });
+      button.addEventListener('click', async () => {
+        const selected = active ? '' : choice;
+        for (const option of picker.querySelectorAll('button')) option.disabled = true;
+        const sent = await this._sendBestEffort(peer.conn, { type: 'reaction', id: entry.wireId, choice: selected });
+        if (!picker.isConnected || this.msgMgr.messages.get(key) !== entry) return;
+        if (sent) this._showReaction(entry, null, selected);
+        picker.remove();
+        opener.setAttribute('aria-expanded', 'false');
+        opener.focus();
+      });
+      picker.append(button);
+    }
+    opener.closest('.msg-actions').before(picker);
+    picker.querySelector('button').focus();
+  }
+
+  _showReaction(entry, who, choice) {
+    const reactions = (entry.reactions ||= new Map());
+    if (choice) reactions.set(who, choice);
+    else reactions.delete(who);
+    const bubble = entry.element;
+    bubble.querySelector('.msg-reactions')?.remove();
+    if (!reactions.size) return;
+    const strip = h('div', { class: 'msg-reactions', role: 'status' });
+    const values = [...reactions.values()];
+    for (const [id, [emoji, label]] of REACTION_CHOICES) {
+      const count = values.filter((value) => value === id).length;
+      if (count) strip.append(h('span', { 'aria-label': `${t(label)} ${count}`, text: count > 1 ? `${emoji} ${count}` : emoji }));
+    }
+    bubble.querySelector('.msg-meta').before(strip);
+    this._holdLogEnd();
   }
 
   /**

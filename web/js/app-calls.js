@@ -777,19 +777,20 @@ export class CallMethods {
       quoteKey && this._quoteEl(el, quoteKey),
       h('div', { class: 'msg-text' }, ...linkify(String(text))),
       this._metaRow(burn, ttl),
-      this._msgActions(el, key, mine, true),
+      this._msgActions(el, key, mine, true, peerId),
     );
     this._applySenderColor(el, sender);
 
     this._appendToLog(el, mine);
 
-    this.msgMgr.add(key, el, ttl, burn, mine, null, { wireId: id, peerId, deferTtl: !mine && !this._onScreen() });
+    const entry = this.msgMgr.add(key, el, ttl, burn, mine, null, { wireId: id, peerId, deferTtl: !mine && !this._onScreen() });
     // Two seconds was the same for a word as for a paragraph; this is about
     // the pace of careful reading, within limits.
     if (!mine) {
       this._markSeen(key, Math.min(30_000, 2000 + String(text).length * 60),
         burn ? { peerId, id } : null);
     }
+    return entry;
   }
 
   /**

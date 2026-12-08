@@ -57,6 +57,14 @@ ok(await bob.register(USERS[1], INVITES[1], PASS), 'peer B registers');
 // the very first handshake and can be pinned when they verify.
 await alice.enableSavedContacts();
 await bob.enableSavedContacts();
+for (const tab of [alice, bob]) {
+  await tab.eval(`
+    const option = document.querySelector('#reactions-toggle');
+    option.checked = true;
+    option.dispatchEvent(new Event('change'));
+    true
+  `);
+}
 
 await chooseDirectTransport(alice);
 await chooseDirectTransport(bob);
@@ -102,6 +110,25 @@ ok(/compare/i.test(told || ''), `the other side learns its peer has confirmed ($
 ok(await bob.clickVerify(), 'peer B confirms the safety code');
 ok(await waitFor(() => alice.verified()) && await waitFor(() => bob.verified()),
   'mutual confirmation unlocks both sides');
+
+const reactionMessage = 'a message with an optional reaction';
+await alice.eval(`
+  document.querySelector('#msg-input').value = ${JSON.stringify(reactionMessage)};
+  document.querySelector('#send-btn').click(); true
+`);
+const reactionAction = `[...document.querySelectorAll('.msg.theirs')].find((row) =>
+  row.querySelector('.msg-text')?.textContent === ${JSON.stringify(reactionMessage)})?.querySelector('.msg-react:not(.hidden)')`;
+ok(await waitFor(() => bob.eval(`!!(${reactionAction})`)), 'both peers opt in before a reaction action is offered');
+const react = () => bob.eval(`
+  (${reactionAction}).click();
+  document.querySelector('.msg-reaction-picker button').click();
+  true
+`);
+await react();
+ok(await waitFor(() => alice.eval(`document.querySelector('.msg-reactions')?.textContent === '👍'`)),
+  'the message author sees the reaction');
+await react();
+ok(await waitFor(() => alice.eval(`!document.querySelector('.msg-reactions')`)), 'reacting again withdraws it');
 
 // The QR dialog is modal in fact, not just in its ARIA: the conversation and
 // the panic button behind it cannot take focus, and Escape gives them back.
