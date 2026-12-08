@@ -2002,6 +2002,12 @@ select { cursor: pointer; width: auto; }
   color: var(--dim);
   word-break: break-all;
 }
+.contact-backup { font-size: 13px; }
+.contact-backup[open] { display: grid; gap: 8px; }
+.contact-backup:not([open]) > :not(summary) { display: none; }
+.contact-backup summary { min-height: 44px; padding-block: 10px; cursor: pointer; }
+.contact-backup input[type="file"] { width: 100%; min-height: 44px; font-size: 16px; }
+.contact-backup .btn { min-height: 44px; }
 
 /* Boot / unsupported-browser notice. Deliberately plain: it has to render on a
    browser that could not run the app, so it leans on nothing the app provides. */

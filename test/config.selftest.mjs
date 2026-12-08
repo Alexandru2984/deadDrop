@@ -1,5 +1,6 @@
 import { sanitizeIceConfig, passwordProblem, passphrase, randomBelow } from '../web/js/util.js';
 import { WORDS } from '../web/js/wordlist.js';
+import { sealContactBackup, openContactBackup } from '../web/js/identity.js';
 
 const store = new Map();
 globalThis.localStorage = {
@@ -101,6 +102,20 @@ ok(counts.every((c) => Math.abs(c - 10000) < 600), `draws are uniform across the
 let refused = 0;
 for (const bad of [0, -1, 1.5, 0x10001]) { try { randomBelow(bad); } catch { refused++; } }
 ok(refused === 4, 'an impossible range is refused rather than looping or skewing');
+
+console.log('protected contact backup');
+const contact = { fingerprint: 'abc12345'.repeat(8), label: 'Sample contact' };
+const password = 'a separate long backup passphrase';
+const backup = await sealContactBackup([{ ...contact, privateKey: 'not exported', inbox: 'not exported' }], password);
+ok(!backup.includes(contact.label) && !backup.includes(contact.fingerprint), 'pins are encrypted');
+ok(JSON.stringify(await openContactBackup(backup, password)) === JSON.stringify([contact]), 'only contact pins round-trip');
+async function rejectsBackup(text, secret) {
+  try { await openContactBackup(text, secret); return false; } catch { return true; }
+}
+ok(await rejectsBackup(backup, password + ' wrong'), 'a wrong passphrase is refused');
+const altered = JSON.parse(backup);
+altered.data = (altered.data[0] === 'A' ? 'B' : 'A') + altered.data.slice(1);
+ok(await rejectsBackup(JSON.stringify(altered), password), 'altered ciphertext fails authentication');
 
 console.log(failures === 0 ? '\nALL PASS ✅' : `\n${failures} FAILURE(S) ❌`);
 process.exit(failures === 0 ? 0 : 1);

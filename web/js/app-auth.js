@@ -33,6 +33,7 @@ export class AuthMethods {
     this.el.contactsQuery.value = '';
     this.el.contactsQuery.classList.add('hidden');
     this.el.contactsNoMatches.classList.add('hidden');
+    this._resetContactBackup();
   }
 
   _notifySessionChange(action) {

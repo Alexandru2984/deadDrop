@@ -8,7 +8,7 @@ import { CryptoLayer } from './crypto.js';
 import { PeerConnection } from './peer.js';
 import { MessageManager } from './messages.js';
 import { FileTransferManager, MAX_FILE_SIZE, AUTO_ACCEPT_SIZE, assertFileSizeBinding, safeFileMeta, fileNeedsConsent } from './filetransfer.js';
-import { clearIdentities, finishPendingIdentityWipe, normalizeContactLabel } from './identity.js';
+import { clearIdentities, finishPendingIdentityWipe, normalizeContactLabel, sealContactBackup, openContactBackup, MAX_CONTACT_BACKUP_BYTES } from './identity.js';
 import { t, applyI18n, setLang, getLang } from './i18n.js';
 import { sanitizeIceConfig } from './util.js';
 import { checkSupport, probeSignaling, probeRelay } from './support.js';
@@ -133,6 +133,12 @@ class DeadDrop {
       contactsList: $('#contacts-list'),
       contactsQuery: $('#contacts-query'),
       contactsNoMatches: $('#contacts-no-matches'),
+      contactBackup: $('#contact-backup'),
+      contactBackupPass: $('#contact-backup-pass'),
+      contactBackupFile: $('#contact-backup-file'),
+      contactBackupStatus: $('#contact-backup-status'),
+      contactBackupExport: $('#contact-backup-export'),
+      contactBackupImport: $('#contact-backup-import'),
       duressPass:   $('#duress-pass'),
       setDuressBtn: $('#set-duress-btn'),
       newPass: $('#new-pass'),
@@ -282,6 +288,7 @@ class DeadDrop {
     this.el.settingsBtn.addEventListener('click', () => {
       this.el.accountPanel.classList.toggle('hidden');
       if (this.el.accountPanel.classList.contains('hidden')) {
+        this._resetContactBackup();
         this._restoreFocus();
       } else {
         // A fresh look at the panel starts without last time's results.
@@ -292,6 +299,11 @@ class DeadDrop {
     });
     this.el.contactsToggle.addEventListener('change', (e) => this._setContactsEnabled(e.target.checked));
     this.el.contactsQuery.addEventListener('input', () => this._filterContacts());
+    this.el.contactBackupExport.addEventListener('click', () => this._transferContacts(false));
+    this.el.contactBackupImport.addEventListener('click', () => this._transferContacts(true));
+    this.el.contactBackup.addEventListener('toggle', () => {
+      if (!this.el.contactBackup.open) this._resetContactBackup();
+    });
     this.el.setDuressBtn.addEventListener('click', () => this._setDuress());
     this.el.changePassBtn.addEventListener('click', () => this._changePassword());
     this.el.genPassBtn.addEventListener('click', () => {
@@ -2341,6 +2353,7 @@ class DeadDrop {
     this._joinPending = false;
     this._closeQrVerify();
     this._stopDrops(true);
+    this._resetContactBackup();
     this._discardRecording({ quiet: true });
     this._stopCoverTraffic();
     this._endCallCleanup();
@@ -2425,7 +2438,10 @@ class DeadDrop {
       [this.el.keptAsk, () => this._answerKept(null)],
       [this.el.qrVerify, () => this._closeQrVerify()],
       [this.el.callOverlay, () => this._toggleCallOverlay(false)],
-      [this.el.accountPanel, () => this.el.accountPanel.classList.add('hidden')],
+      [this.el.accountPanel, () => {
+        this.el.accountPanel.classList.add('hidden');
+        this._resetContactBackup();
+      }],
     ].find(([el]) => el && !el.classList.contains('hidden'));
     if (!open) return false;
     open[1]();
@@ -2567,6 +2583,7 @@ class DeadDrop {
     box.append(status);
     const identity = this.identity;
     const vault = this.vault;
+    this.el.contactBackup.classList.toggle('hidden', !identity || !vault);
     if (!identity || !vault) return;
 
     const saved = await vault.listContacts().catch(() => []);
@@ -2610,6 +2627,64 @@ class DeadDrop {
       if (match) matches++;
     }
     this.el.contactsNoMatches.classList.toggle('hidden', rows.length === 0 || matches > 0);
+  }
+
+  _resetContactBackup() {
+    this._contactBackupRun = null;
+    this.el.contactBackup.open = false;
+    this.el.contactBackupPass.value = '';
+    this.el.contactBackupFile.value = '';
+    this.el.contactBackupStatus.classList.add('hidden');
+    this.el.contactBackupStatus.textContent = '';
+    this.el.contactBackupExport.disabled = false;
+    this.el.contactBackupImport.disabled = false;
+  }
+
+  async _transferContacts(importing) {
+    const vault = this.vault;
+    const identity = this.identity;
+    if (!vault || !identity || this._contactBackupRun || !this.el.contactBackup.open) return;
+    const password = this.el.contactBackupPass.value;
+    const file = this.el.contactBackupFile.files[0];
+    const say = (key, ok = false, n = 0) => this._accountMsg(this.el.contactBackupStatus, t(key).replace('{n}', String(n)), ok);
+    if (password.length < 12) { say('backup.short'); return; }
+    if (importing && (!file || file.size > MAX_CONTACT_BACKUP_BYTES)) { say('backup.invalidFile'); return; }
+    const work = this._workScope();
+    const run = (this._contactBackupRun = {});
+    const current = () => work.current() && this._contactBackupRun === run && this.identity === identity
+      && this.el.contactBackup.open && !this.el.accountPanel.classList.contains('hidden');
+    this.el.contactBackupExport.disabled = true;
+    this.el.contactBackupImport.disabled = true;
+    this.el.contactBackupPass.value = '';
+    try {
+      if (importing) {
+        const contacts = await openContactBackup(await file.text(), password);
+        if (!current() || !window.confirm(t('backup.confirm').replace('{n}', String(contacts.length)))) return;
+        const added = await vault.importContacts(contacts, identity.generation, current);
+        if (!current()) return;
+        this.el.contactBackupFile.value = '';
+        say('backup.imported', true, added);
+        this._renderContacts();
+      } else {
+        const data = await sealContactBackup(await vault.listContacts(), password);
+        if (!current()) return;
+        const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+        const download = h('a', { href: url, download: 'deaddrop-contacts.json' });
+        this.el.contactBackup.append(download);
+        download.click();
+        download.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        say('backup.exported', true);
+      }
+    } catch {
+      if (current()) say(importing ? 'backup.openFailed' : 'backup.exportFailed');
+    } finally {
+      if (this._contactBackupRun === run) {
+        this._contactBackupRun = null;
+        this.el.contactBackupExport.disabled = false;
+        this.el.contactBackupImport.disabled = false;
+      }
+    }
   }
 
   async _panicWipe() {

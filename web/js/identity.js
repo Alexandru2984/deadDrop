@@ -18,7 +18,7 @@
  * can never read the key itself.
  */
 
-import { concatBytes } from './util.js';
+import { b64ToBuf, bufToB64, concatBytes } from './util.js';
 
 const DB_NAME = 'deaddrop-identity';
 // A v2 record has no owner. Keep its keys outside the v3 namespaces so a
@@ -30,8 +30,10 @@ const TRUST_STORE = 'contacts';
 const DROP_STORE = 'drops';
 const STORES = [KEY_STORE, TRUST_STORE, DROP_STORE];
 const WIPE_PENDING = 'dd_identity_wipe_pending';
-
+export const MAX_CONTACT_BACKUP_BYTES = 192 * 1024;
+const MAX_BACKUP_CONTACTS = 256;
 const enc = new TextEncoder();
+const BACKUP_CONTEXT = enc.encode('deaddrop/contact-backup/v1');
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -174,6 +176,28 @@ export class IdentityVault {
     return read(TRUST_STORE, 'getAll', prefixed(this.prefix));
   }
 
+  importContacts(records, generation, isCurrent) {
+    return transact([KEY_STORE, TRUST_STORE], 'readwrite', (tx, result) => {
+      const owner = tx.objectStore(KEY_STORE).get(this.prefix + 'self');
+      owner.onsuccess = () => {
+        if (owner.result?.generation !== generation || !isCurrent()) { tx.abort(); return; }
+        let imported = 0;
+        const store = tx.objectStore(TRUST_STORE);
+        for (const contact of records) {
+          const key = this.prefix + contact.fingerprint;
+          const existing = store.get(key);
+          existing.onsuccess = () => {
+            if (!isCurrent()) { tx.abort(); return; }
+            if (existing.result) return;
+            store.add({ ...contact, verifiedAt: Date.now() }, key);
+            result(++imported);
+          };
+        }
+        result(0);
+      };
+    });
+  }
+
   forgetContact(fp) {
     return transact([TRUST_STORE, DROP_STORE], 'readwrite', (tx) => {
       const key = this.prefix + fp;
@@ -238,6 +262,67 @@ export async function finishPendingIdentityWipe() {
     return true;
   } catch {
     return false;
+  }
+}
+
+function contactPins(records) {
+  if (!Array.isArray(records) || records.length > MAX_BACKUP_CONTACTS) throw new Error('Invalid contact backup size');
+  const seen = new Set();
+  return records.map((contact) => {
+    const fingerprint = contact?.fingerprint;
+    const label = contact?.label;
+    if (typeof fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(fingerprint)
+      || typeof label !== 'string' || label.length > 40 || seen.has(fingerprint)) throw new Error('Invalid contact in backup');
+    seen.add(fingerprint);
+    return { fingerprint, label };
+  });
+}
+
+async function backupKey(password, salt, action) {
+  if (typeof password !== 'string' || password.length < 12 || password.length > 512) throw new Error('Invalid backup passphrase');
+  const source = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', hash: 'SHA-256', iterations: 600_000, salt },
+    source, { name: 'AES-GCM', length: 256 }, false, [action],
+  );
+}
+
+function backupBytes(value, length = null) {
+  if (typeof value !== 'string') throw new Error('Invalid backup encoding');
+  const bytes = new Uint8Array(b64ToBuf(value));
+  if ((length !== null && bytes.length !== length) || bufToB64(bytes) !== value) {
+    throw new Error('Invalid backup encoding');
+  }
+  return bytes;
+}
+
+/** Export authenticated contact pins. Private keys and offline ratchets stay in IndexedDB. */
+export async function sealContactBackup(records, password) {
+  const plain = enc.encode(JSON.stringify(contactPins(records)));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  try {
+    const key = await backupKey(password, salt, 'encrypt');
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: BACKUP_CONTEXT }, key, plain);
+    return JSON.stringify({ version: 1, salt: bufToB64(salt), iv: bufToB64(iv), data: bufToB64(data) });
+  } finally {
+    plain.fill(0);
+  }
+}
+
+export async function openContactBackup(text, password) {
+  if (typeof text !== 'string' || text.length > MAX_CONTACT_BACKUP_BYTES) throw new Error('Invalid contact backup size');
+  const body = JSON.parse(text);
+  if (body?.version !== 1) throw new Error('Unknown contact backup version');
+  const salt = backupBytes(body.salt, 16);
+  const iv = backupBytes(body.iv, 12);
+  const data = backupBytes(body.data);
+  const key = await backupKey(password, salt, 'decrypt');
+  const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: BACKUP_CONTEXT }, key, data));
+  try {
+    return contactPins(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plain)));
+  } finally {
+    plain.fill(0);
   }
 }
 
