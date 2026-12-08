@@ -747,15 +747,79 @@ export class CallMethods {
    * a stream granted then would be live with no call to belong to, so it is
    * stopped and the caller learns the call is gone (CallGone).
    */
+  _deviceConstraint(select) {
+    return select.value ? { deviceId: { exact: select.value } } : true;
+  }
+
+  _stopDevicePreview() {
+    this._devicePreview = null;
+    for (const track of this._devicePreviewStream?.getTracks() ?? []) track.stop();
+    this._devicePreviewStream = null;
+    this.el.deviceVideo.srcObject = null;
+    this.el.deviceVideo.classList.add('hidden');
+    this.el.previewStop.classList.add('hidden');
+    this.el.deviceStatus.classList.add('hidden');
+    this.el.deviceStatus.textContent = '';
+  }
+
+  async _previewDevice(camera) {
+    this._stopDevicePreview();
+    const preview = (this._devicePreview = {});
+    const current = () => this._devicePreview === preview && this.el.callDevices.open
+      && !this.el.landing.classList.contains('hidden') && !document.hidden;
+    const say = (key) => {
+      this.el.deviceStatus.textContent = t(key);
+      this.el.deviceStatus.classList.remove('hidden');
+    };
+    const stop = this.el.previewStop;
+    stop.classList.remove('hidden');
+    say('devices.wait');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: !camera && this._deviceConstraint(this.el.callMicrophone),
+        video: camera && this._deviceConstraint(this.el.callCamera),
+      });
+      if (!current()) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      this._devicePreviewStream = stream;
+      if (camera) {
+        this.el.deviceVideo.srcObject = stream;
+        this.el.deviceVideo.classList.remove('hidden');
+      }
+      say(camera ? 'devices.cameraReady' : 'devices.micReady');
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (!current()) return;
+      for (const [select, kind] of [[this.el.callCamera, 'videoinput'], [this.el.callMicrophone, 'audioinput']]) {
+        const selected = select.value;
+        const available = devices.filter((d) => d.kind === kind && d.label && d.deviceId).slice(0, 32);
+        if (!available.length) continue;
+        select.options.length = 1;
+        for (const { deviceId, label } of available) {
+          select.append(h('option', { value: deviceId, text: label }));
+        }
+        select.value = available.some((d) => d.deviceId === selected) ? selected : '';
+      }
+    } catch {
+      if (this._devicePreview === preview) {
+        this._stopDevicePreview();
+        say('devices.failed');
+      }
+    }
+  }
+
   async _getMedia(withVideo) {
     const call = this._callGen;
+    const audio = this._deviceConstraint(this.el.callMicrophone);
+    const video = withVideo && this._deviceConstraint(this.el.callCamera);
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: withVideo });
+      stream = await navigator.mediaDevices.getUserMedia({ audio, video });
     } catch (err) {
       if (!withVideo || call !== this._callGen) throw err;
       // Fallback to audio-only if camera unavailable
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
     }
     if (call !== this._callGen) {
       for (const track of stream.getTracks()) track.stop();

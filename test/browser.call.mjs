@@ -57,6 +57,36 @@ await bob.goto(BASE + '/');
 ok(await alice.register(USERS[0], INVITES[0], PASS), 'peer A registers');
 ok(await bob.register(USERS[1], INVITES[1], PASS), 'peer B registers');
 
+await alice.eval(`(() => {
+  const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  window.__ddCaptures = [];
+  navigator.mediaDevices.getUserMedia = async (options) => {
+    const stream = await capture(options);
+    window.__ddCaptures.push({ options, stream });
+    return stream;
+  };
+  document.querySelector('#call-devices').open = true;
+  return true;
+})()`);
+ok(await alice.eval(`window.__ddCaptures.length === 0`), 'opening device settings alone does not capture');
+await alice.eval(`document.querySelector('#preview-mic').click(); true`);
+ok(await waitFor(() => alice.eval(`window.__ddCaptures[0]?.stream.getAudioTracks()[0]?.readyState === 'live'`)),
+  'microphone test opens a local audio stream');
+ok(await waitFor(() => alice.eval(`document.querySelector('#call-microphone').options.length > 1`)),
+  'browser exposes the microphone selection after permission');
+await alice.eval(`document.querySelector('#call-microphone').selectedIndex = 1;
+  document.querySelector('#call-microphone').dispatchEvent(new Event('change'));
+  document.querySelector('#preview-camera').click(); true`);
+ok(await waitFor(() => alice.eval(`!!document.querySelector('#device-video').srcObject`)),
+  'camera test shows a local preview');
+ok(await alice.eval(`window.__ddCaptures[0].stream.getAudioTracks()[0].readyState === 'ended'
+  && window.__ddCaptures[1].stream.getAudioTracks().length === 0`),
+  'changing devices stops the microphone and the camera preview captures no audio');
+await alice.eval(`window.dispatchEvent(new Event('blur')); true`);
+ok(await alice.eval(`!document.querySelector('#device-video').srcObject
+  && window.__ddCaptures[1].stream.getVideoTracks()[0].readyState === 'ended'`),
+  'leaving the preview releases its camera');
+
 await chooseDirectTransport(alice);
 await chooseDirectTransport(bob);
 await alice.eval(`document.querySelector('#create-room').click(); true`);
@@ -236,6 +266,8 @@ const flowed = await waitFor(async () => {
   return a > 0 && b > 0 ? [a, b] : false;
 }, { timeout: 45000 });
 ok(flowed, `encrypted media flows both ways (${flowed?.[0]} / ${flowed?.[1]} bytes)`);
+ok(await alice.eval(`!!window.__ddCaptures.at(-1)?.options.audio.deviceId?.exact`),
+  'the call uses the explicitly selected microphone');
 
 const wakeInCall = [await alice.eval(`window.__wake.held`), await bob.eval(`window.__wake.held`)];
 ok(wakeInCall[0] === 1 && wakeInCall[1] === 1,

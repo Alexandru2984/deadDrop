@@ -185,6 +185,14 @@ class DeadDrop {
       connectionCheck: $('#connection-check'),
       connectionCheckRun: $('#connection-check-run'),
       connectionCheckResults: $('#connection-check-results'),
+      callDevices: $('#call-devices'),
+      callCamera: $('#call-camera'),
+      callMicrophone: $('#call-microphone'),
+      previewCamera: $('#preview-camera'),
+      previewMic: $('#preview-mic'),
+      previewStop: $('#preview-stop'),
+      deviceVideo: $('#device-video'),
+      deviceStatus: $('#device-status'),
       authInvited: $('#auth-invited'),
       dropsInbox: $('#drops-inbox'),
       dropsRefresh: $('#drops-refresh'),
@@ -274,6 +282,15 @@ class DeadDrop {
     this.el.connectionCheck.addEventListener('toggle', () => {
       if (!this.el.connectionCheck.open) this._connectionProbe?.abort();
     });
+    this.el.previewCamera.addEventListener('click', () => this._previewDevice(true));
+    this.el.previewMic.addEventListener('click', () => this._previewDevice(false));
+    this.el.previewStop.addEventListener('click', () => this._stopDevicePreview());
+    this.el.callDevices.addEventListener('toggle', () => {
+      if (!this.el.callDevices.open) this._stopDevicePreview();
+    });
+    for (const select of [this.el.callCamera, this.el.callMicrophone]) {
+      select.addEventListener('change', () => this._stopDevicePreview());
+    }
     if (typeof BroadcastChannel === 'function') {
       try {
         this._sessionChannel = new BroadcastChannel('deaddrop-session');
@@ -498,6 +515,12 @@ class DeadDrop {
     if (name !== 'landing') {
       this._stopDrops(name !== 'chat');
       this._connectionProbe?.abort();
+      this._stopDevicePreview();
+      this.el.callDevices.open = false;
+      if (name === 'auth') {
+        this.el.callCamera.options.length = 1;
+        this.el.callMicrophone.options.length = 1;
+      }
     }
     this.el.auth.classList.add('hidden');
     this.el.landing.classList.add('hidden');
@@ -2354,6 +2377,7 @@ class DeadDrop {
     this._closeQrVerify();
     this._stopDrops(true);
     this._resetContactBackup();
+    this._stopDevicePreview();
     this._discardRecording({ quiet: true });
     this._stopCoverTraffic();
     this._endCallCleanup();
@@ -2821,6 +2845,7 @@ class DeadDrop {
    *  takes its snapshot as the app loses focus, which can be before the page
    *  is reported hidden, and on a desktop alt-tab leaves the window on show. */
   _showPrivacyScreen() {
+    this._stopDevicePreview();
     this._setAuthPasswordVisible(false);
     // The privacy screen covers the conversation, and the picture closes:
     // coming back should not open on it, and the screen must stay liftable.
