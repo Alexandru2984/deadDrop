@@ -168,6 +168,12 @@ ok(await peer.eval(`document.querySelector('#messages')?.getAttribute('aria-live
   'and announced without interrupting');
 ok(await peer.eval(`document.querySelector('#status')?.getAttribute('role') === 'status'`),
   'connection state changes are announced');
+ok(await peer.eval(`['call-recovery-announcement', 'device-status', 'contact-backup-status']
+  .every((id) => document.getElementById(id)?.getAttribute('role') === 'status')`),
+  'recovery, devices and backup have polite status announcements');
+ok(await peer.eval(`['call-camera', 'call-microphone', 'contact-backup-pass', 'contact-backup-file']
+  .every((id) => document.getElementById(id)?.labels?.[0]?.textContent.trim())`),
+  'device and backup fields have visible labels');
 
 console.log('\noverlays');
 for (const [id, role] of [['qr-verify', 'dialog'], ['incoming-call', 'alertdialog'],

@@ -837,6 +837,9 @@ const VIEWPORTS = [
   { name: 'compact phone', width: 320, height: 568 },
   { name: 'small Android', width: 360, height: 740 },
   { name: 'iPhone Pro Max', width: 430, height: 932 },
+  { name: 'compact phone landscape', width: 568, height: 320 },
+  // A 1280px window at 200% zoom leaves 640 CSS pixels for page content.
+  { name: '200% zoom reflow width', width: 640, height: 400 },
 ];
 
 /** Measure the current document at one emulated phone viewport. */
@@ -1015,6 +1018,9 @@ for (const vp of VIEWPORTS) {
       document.querySelector('#account-panel').classList.remove('hidden');
       document.querySelector('#privacy-prefs').open = true;
       document.querySelector('#connection-check').open = true;
+      document.querySelector('#call-devices').open = true;
+      document.querySelector('#contact-backup').classList.remove('hidden');
+      document.querySelector('#contact-backup').open = true;
       const msg = document.querySelector('#duress-msg');
       msg.textContent = 'Parola-capcană trebuie să fie diferită de parola reală';
       msg.classList.remove('hidden');
@@ -1027,6 +1033,8 @@ for (const vp of VIEWPORTS) {
       document.querySelector('#account-panel').classList.add('hidden');
       document.querySelector('#duress-msg').classList.add('hidden');
       document.querySelector('#privacy-prefs').open = false;
+      document.querySelector('#contact-backup').classList.add('hidden');
+      document.querySelector('#call-devices').open = false;
       document.querySelector('#connection-check').open = false; true`);
   }
   await sessionEval(`
