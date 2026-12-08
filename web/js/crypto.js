@@ -23,7 +23,8 @@ export const PROTOCOL_VERSION = 6;
 const RETAINED_EPOCHS = 3; // current + 2 previous epochs for ordered in-flight data
 const MAX_IVS_PER_EPOCH = 100000; // fail closed instead of forgetting replay history
 const SAS_LENGTH = 6;      // 6 symbols from a 64-emoji alphabet = 2^36 combinations
-const TRAFFIC_CONTEXTS = ['text', 'sealed', 'binary'];
+const TRAFFIC_CONTEXTS = ['text', 'sealed', 'binary', 'ice-recovery'];
+const MAX_ICE_RECOVERY_BYTES = 32 * 1024;
 
 // Padding buckets for sealed envelopes. This hides exact plaintext length within
 // a bucket; it does not hide traffic timing, packet counts, or large transfers.
@@ -335,6 +336,23 @@ export class CryptoLayer {
     const plain = await this._decryptBytes(ciphertextB64, ivB64, epoch, 'sealed');
     const envelope = JSON.parse(dec.decode(plain));
     return { msg: envelope.msg, seq: envelope.seq };
+  }
+
+  /** Signaling can carry these while the ordered data channel is interrupted. */
+  async sealIceRecovery(message) {
+    const body = enc.encode(JSON.stringify(message));
+    if (body.length > MAX_ICE_RECOVERY_BYTES) throw new RangeError('ICE recovery frame is too large');
+    const epoch = this.sendEpoch;
+    const { ciphertext, iv } = await this._encryptBytes(body, 'ice-recovery', epoch);
+    return { ciphertext: bufToB64(ciphertext), iv: bufToB64(iv), epoch };
+  }
+
+  async openIceRecovery({ ciphertext, iv, epoch }) {
+    if (typeof ciphertext !== 'string' || ciphertext.length > Math.ceil((MAX_ICE_RECOVERY_BYTES + 16) / 3) * 4) {
+      throw new RangeError('Invalid ICE recovery frame size');
+    }
+    const plain = await this._decryptBytes(ciphertext, iv, epoch, 'ice-recovery');
+    return JSON.parse(dec.decode(plain));
   }
 
   /* ── Binary (files) ── */

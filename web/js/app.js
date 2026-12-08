@@ -241,6 +241,7 @@ class DeadDrop {
       rejectCall:    $('#reject-call'),
       callOverlay:   $('#call-overlay'),
       callStatusBar: $('#call-status-bar'),
+      callRecoveryAnnouncement: $('#call-recovery-announcement'),
       remoteVideo:   $('#remote-video'),
       localVideo:    $('#local-video'),
       remotePlaceholder: $('#remote-placeholder'),
@@ -277,6 +278,7 @@ class DeadDrop {
     window.addEventListener('online', () => {
       if (signOutOwed()) this._retrySignOut(0);
       if (this.roomCode && !this.ws && this.peers.size === 0) this._scheduleRejoin(200);
+      if (this.peers.get(this._callPeerId)?.interrupted) this._scheduleCallRecovery(this._callPeerId);
     });
     this.el.connectionCheckRun.addEventListener('click', () => this._runConnectionCheck());
     this.el.connectionCheck.addEventListener('toggle', () => {
@@ -284,7 +286,11 @@ class DeadDrop {
     });
     this.el.previewCamera.addEventListener('click', () => this._previewDevice(true));
     this.el.previewMic.addEventListener('click', () => this._previewDevice(false));
-    this.el.previewStop.addEventListener('click', () => this._stopDevicePreview());
+    this.el.previewStop.addEventListener('click', () => {
+      const source = this._devicePreview?.camera ? this.el.previewCamera : this.el.previewMic;
+      this._stopDevicePreview();
+      source.focus();
+    });
     this.el.callDevices.addEventListener('toggle', () => {
       if (!this.el.callDevices.open) this._stopDevicePreview();
     });
@@ -1114,10 +1120,13 @@ class DeadDrop {
         await this.peers.get(msg.from)?.conn.handleAnswer(JSON.parse(msg.payload));
         break;
 
-      case 'ice-candidate':
+      case 'ice-candidate': {
         if (!this._validSignal(msg)) return;
-        await this.peers.get(msg.from)?.conn.handleIceCandidate(JSON.parse(msg.payload));
+        const candidate = JSON.parse(msg.payload);
+        if (candidate?.iceRecovery === 1) await this._exchangeIceRecovery(msg.from, candidate);
+        else await this.peers.get(msg.from)?.conn.handleIceCandidate(candidate);
         break;
+      }
     }
   }
 
@@ -1148,6 +1157,7 @@ class DeadDrop {
       { iceServers: this.iceConfig.iceServers, relayOnly: this._relayOnly },
       this.identity,
     );
+    conn.canRecoverIce = () => this._callCanRecover(peerId);
     conn.onRemoteTrack = (track) => this._onRemoteTrack(track);
     s = {
       conn,
@@ -1298,7 +1308,12 @@ class DeadDrop {
       case 'connected':
         if (s?.encrypted) {
           // Back from an interruption: the same session, nothing to redo.
-          if (s.interrupted) { s.interrupted = false; this._renderSystem(t('sys.recovered').replace('{peer}', s.label)); }
+          if (s.interrupted) {
+            s.interrupted = false;
+            const recovered = t('sys.recovered').replace('{peer}', s.label);
+            this._renderSystem(recovered);
+            if (peerId === this._callPeerId) this.el.callRecoveryAnnouncement.textContent = recovered;
+          }
           this._refreshRoomState();
         } else if (!this.encrypted) this._setStatus('connected', () => t('st.exchanging'));
         break;
@@ -1306,6 +1321,8 @@ class DeadDrop {
         if (!s) return;
         s.interrupted = true;
         this._setStatus('connecting', () => t('st.interrupted'));
+        if (peerId === this._callPeerId) this.el.callRecoveryAnnouncement.textContent = t('st.interrupted');
+        this._scheduleCallRecovery(peerId);
         break;
       case 'encrypted':
         if (!s) return;

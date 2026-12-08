@@ -8,6 +8,8 @@ import { t } from './i18n.js';
 import { callSignalAllowed } from './callsignal.js';
 import { CallGone, MAX_RENDERED_NODES, CALL_RING_MS, CALL_MISSED_MS, appendPresent, h, linkify } from './app-shared.js';
 
+const CALL_RECOVERY_ID = /^[0-9a-f]{32}$/;
+
 export class CallMethods {
   /* ── Calls ── */
 
@@ -249,10 +251,13 @@ export class CallMethods {
     this._syncCamButton();
     this._showCallStatus(`🔄 ${t('call.connectingMedia')}`);
 
+    const generation = this._callGen;
     try {
       const offer = await this._callConn().startMedia(this.localStream);
+      if (generation !== this._callGen) return;
+      const recovery = (this._callRecovery = { id: crypto.randomUUID().replaceAll('-', '') });
       await this._sendBestEffort(
-        this._callConn(), { type: 'call-offer', sdp: JSON.stringify(offer) },
+        this._callConn(), { type: 'call-offer', sdp: JSON.stringify(offer), recoveryId: recovery.id },
       );
     } catch (err) {
       console.error('Media offer failed:', err);
@@ -266,12 +271,17 @@ export class CallMethods {
   }
 
   async _onCallOffer(msg) {
+    const generation = this._callGen;
     try {
       const offer = JSON.parse(msg.sdp);
       const answer = await this._callConn().acceptMedia(offer, this.localStream);
+      if (generation !== this._callGen) return;
+      const recoveryId = typeof msg.recoveryId === 'string' && CALL_RECOVERY_ID.test(msg.recoveryId) ? msg.recoveryId : undefined;
+      if (recoveryId) this._callRecovery = { id: recoveryId, enabled: true };
       await this._sendBestEffort(
-        this._callConn(), { type: 'call-answer', sdp: JSON.stringify(answer) },
+        this._callConn(), { type: 'call-answer', sdp: JSON.stringify(answer), recoveryId },
       );
+      if (generation !== this._callGen) return;
       this.callState = 'active';
       this._startCallClock();
       this._updateCallBtn(true);
@@ -283,9 +293,13 @@ export class CallMethods {
   }
 
   async _onCallAnswer(msg) {
+    const generation = this._callGen;
     try {
       const answer = JSON.parse(msg.sdp);
       await this._callConn().completeMedia(answer);
+      if (generation !== this._callGen) return;
+      const recovery = this._callRecovery;
+      if (recovery && msg.recoveryId === recovery.id) recovery.enabled = true;
       this.callState = 'active';
       this._startCallClock();
       this._updateCallBtn(true);
@@ -300,6 +314,77 @@ export class CallMethods {
     if (this.callState === 'incoming') { this._missedCall(); return; }
     this._endCallCleanup();
     this._renderSystem(t('call.ended'));
+  }
+
+  _callCanRecover(peerId) {
+    const session = this.peers.get(peerId);
+    return this.callState === 'active' && peerId === this._callPeerId && this._callRecovery?.enabled
+      && session?.verified && session.conn.userVerified && session.conn.mediaVerified
+      && session.conn.dc?.readyState === 'open' && this._announced.has(peerId)
+      && this.ws?.readyState === WebSocket.OPEN;
+  }
+
+  _scheduleCallRecovery(peerId) {
+    const recovery = this._callRecovery;
+    if (!this._callCanRecover(peerId) || recovery.attempted || recovery.timer) return;
+    recovery.timer = setTimeout(() => {
+      recovery.timer = null;
+      if (this._callRecovery !== recovery || !this.peers.get(peerId)?.interrupted) return;
+      this._exchangeIceRecovery(peerId, null);
+    }, 1500);
+  }
+
+  async _exchangeIceRecovery(peerId, frame) {
+    if (!this._callCanRecover(peerId)) return;
+    const recovery = this._callRecovery;
+    const socket = this.ws;
+    const conn = this._callConn();
+    const caller = this._callRole === 'caller';
+    const current = () => this._callRecovery === recovery && this.ws === socket && this._callCanRecover(peerId);
+    const send = async (kind, description) => {
+      const sealed = await conn.crypto.sealIceRecovery({ kind, call: recovery.id, description });
+      if (current()) {
+        socket.send(JSON.stringify({
+          type: 'ice-candidate', to: peerId, payload: JSON.stringify({ iceRecovery: 1, ...sealed }),
+        }));
+      }
+    };
+    let message;
+    if (frame) {
+      // The relay can inject, replay and reorder frames. An invalid frame has
+      // no effect on the connection or on the call's one recovery attempt.
+      try { message = await conn.crypto.openIceRecovery(frame); } catch { return; }
+      if (!current() || message?.call !== recovery.id) return;
+    }
+    let negotiating = false;
+    try {
+      if (caller && message?.kind === 'answer' && recovery.awaitingAnswer) {
+        recovery.awaitingAnswer = false;
+        negotiating = true;
+        await conn.finishIceRestart(message.description);
+      } else if (caller && (!message || message.kind === 'request') && !recovery.attempted) {
+        recovery.attempted = true;
+        await this._loadIceServers();
+        if (!current()) return;
+        negotiating = true;
+        recovery.awaitingAnswer = true;
+        await send('offer', await conn.startIceRestart(null, this.iceConfig.iceServers, current));
+      } else if (!caller && message?.kind === 'offer' && !recovery.accepted) {
+        recovery.accepted = true;
+        recovery.attempted = true;
+        await this._loadIceServers();
+        if (!current()) return;
+        negotiating = true;
+        await send('answer', await conn.startIceRestart(message.description, this.iceConfig.iceServers, current));
+      } else if (!caller && !message && !recovery.attempted) {
+        recovery.attempted = true;
+        await send('request');
+      }
+    } catch {
+      // An interrupted negotiation cannot be reused for a later call. Its
+      // original data channel survives failures before any SDP was applied.
+      if (negotiating && conn.pc?.signalingState !== 'stable') conn.close();
+    }
   }
 
   _onCallMute(msg) {
@@ -347,9 +432,15 @@ export class CallMethods {
     this._syncWakeLock();
     clearInterval(this._callClock);
     this._callClock = null;
-    this._callConn()?.stopMedia();
+    const conn = this._callConn();
+    const recovery = this._callRecovery;
+    clearTimeout(recovery?.timer);
+    this._callRecovery = null;
+    this.el.callRecoveryAnnouncement.textContent = '';
+    conn?.stopMedia();
     this._callPeerId = null;
     this._callRole = null;
+    if (recovery?.awaitingAnswer && conn?.pc?.signalingState === 'have-local-offer') conn.close();
     if (this.localStream) {
       for (const track of this.localStream.getTracks()) track.stop();
       this.localStream = null;
@@ -689,6 +780,10 @@ export class CallMethods {
     const started = Date.now();
     const label = this.peers.get(this._callPeerId)?.label ?? '';
     const tick = () => {
+      if (this.peers.get(this._callPeerId)?.interrupted) {
+        this._showCallStatus(t('st.interrupted'));
+        return;
+      }
       const secs = Math.floor((Date.now() - started) / 1000);
       const h = Math.floor(secs / 3600);
       const mm = String(Math.floor(secs / 60) % 60).padStart(2, '0');
@@ -764,7 +859,7 @@ export class CallMethods {
 
   async _previewDevice(camera) {
     this._stopDevicePreview();
-    const preview = (this._devicePreview = {});
+    const preview = (this._devicePreview = { camera });
     const current = () => this._devicePreview === preview && this.el.callDevices.open
       && !this.el.landing.classList.contains('hidden') && !document.hidden;
     const say = (key) => {

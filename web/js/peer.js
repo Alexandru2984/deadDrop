@@ -46,7 +46,8 @@ export class PeerConnection {
     this.dc = null;            // data channel
     // How long an established path may sit in ICE "disconnected" before the
     // session is given up. A network change passes through that state and
-    // usually recovers within seconds; "failed" and "closed" are final.
+    // usually recovers within seconds. A call may have authenticated ICE
+    // recovery available over signaling even after ICE reports "failed".
     this.iceGraceMs = 10000;
     this._iceGraceTimer = null;
     this.remotePeerId = null;
@@ -138,13 +139,15 @@ export class PeerConnection {
   }
 
   async handleAnswer(answer) {
-    if (this.pc) {
+    // The WebSocket may answer our first offer only. All later offers are
+    // answered by the verified peer over an authenticated channel.
+    if (this.isInitiator && this.pc && !this.pc.remoteDescription) {
       await this.pc.setRemoteDescription(new RTCSessionDescription(answer));
     }
   }
 
   async handleIceCandidate(candidate) {
-    if (this.pc) {
+    if (this.pc && !this._authenticatedIce) {
       await this.pc.addIceCandidate(new RTCIceCandidate(candidate));
     }
   }
@@ -248,6 +251,64 @@ export class PeerConnection {
     this._requireVerifiedMedia();
     this._requireBoundCertificate(answer);
     await this.pc.setRemoteDescription(new RTCSessionDescription(answer));
+  }
+
+  _checkIceRestart(description, previous, type) {
+    if (description?.type !== type || typeof description.sdp !== 'string' || previous?.type !== type) {
+      throw new Error('Invalid ICE restart description');
+    }
+    const parts = (sdp) => sdp.split(/\r?\n/);
+    const credentials = (sdp) => parts(sdp).filter((line) => /^a=ice-(ufrag|pwd):/.test(line)).join('\n');
+    const media = (sdp) => parts(sdp).flatMap((line) => {
+      // The endpoint/port is ICE's to change, including the default to discard.
+      // Rejected media (port zero), codecs, mids and directions must stay put.
+      if (line.startsWith('m=')) return [line.replace(/^(m=\S+ )([1-9]\d*)(?= )/, '$1active')];
+      return /^(a=mid:|a=group:BUNDLE |a=rtpmap:|a=(sendrecv|sendonly|recvonly|inactive)$)/.test(line) ? [line] : [];
+    }).join('\n');
+    if (!credentials(description.sdp) || credentials(description.sdp) === credentials(previous.sdp)
+      || media(description.sdp) !== media(previous.sdp)) {
+      throw new Error('ICE restart must change credentials and preserve the media');
+    }
+  }
+
+  async startIceRestart(offer, iceServers, current) {
+    this._requireVerifiedMedia();
+    const pc = this.pc;
+    if (!current() || pc?.signalingState !== 'stable') throw new Error('ICE restart requires a stable call');
+    if (offer) {
+      this._checkIceRestart(offer, pc.currentRemoteDescription, 'offer');
+      this._requireBoundCertificate(offer);
+    }
+    this._authenticatedIce = true;
+    pc.setConfiguration({ ...pc.getConfiguration(), iceServers });
+    if (offer) await pc.setRemoteDescription(offer);
+    const description = offer ? await pc.createAnswer() : await pc.createOffer({ iceRestart: true });
+    this._checkIceRestart(description, pc.currentLocalDescription, offer ? 'answer' : 'offer');
+    if (!current()) throw new Error('Call ended during ICE restart');
+    await pc.setLocalDescription(description);
+    // Put candidates inside the authenticated SDP. If gathering takes longer,
+    // use the candidates already available within the call recovery window.
+    if (pc.iceGatheringState !== 'complete') {
+      await new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          pc.removeEventListener('icegatheringstatechange', check);
+          resolve();
+        };
+        const check = () => { if (pc.iceGatheringState === 'complete') done(); };
+        const timer = setTimeout(done, 4000);
+        pc.addEventListener('icegatheringstatechange', check);
+      });
+    }
+    if (!current()) throw new Error('Call ended during ICE gathering');
+    return pc.localDescription.toJSON();
+  }
+
+  async finishIceRestart(answer) {
+    this._requireVerifiedMedia();
+    this._checkIceRestart(answer, this.pc.currentRemoteDescription, 'answer');
+    this._requireBoundCertificate(answer);
+    await this.pc.setRemoteDescription(answer);
   }
 
   /** Whether this call negotiated a picture channel in our direction. A peer
@@ -358,7 +419,7 @@ export class PeerConnection {
     });
 
     pc.onicecandidate = (e) => {
-      if (e.candidate) {
+      if (e.candidate && !this._authenticatedIce) {
         this.signaling.send({
           type: 'ice-candidate',
           to: this.remotePeerId,
@@ -380,16 +441,16 @@ export class PeerConnection {
         this._iceGraceTimer = null;
         this.connected = true;
         this.onStateChange('connected');
-      } else if (s === 'disconnected' && this.connected) {
+      } else if (this.connected && (s === 'disconnected' || (s === 'failed' && this.canRecoverIce?.()))) {
         // Interrupted, not over: give ICE its chance to recover before ending
         // a verified session that would need a new safety code to replace.
-        this.onStateChange('interrupted');
-        clearTimeout(this._iceGraceTimer);
+        if (this._iceGraceTimer !== null) return;
         this._iceGraceTimer = setTimeout(() => {
           if (this._closed || pc.connectionState === 'connected') return;
           this.connected = false;
           this.onStateChange('disconnected');
-        }, this.iceGraceMs);
+        }, this.canRecoverIce?.() ? 20000 : this.iceGraceMs);
+        this.onStateChange('interrupted');
       } else if (s === 'disconnected' || s === 'failed' || s === 'closed') {
         clearTimeout(this._iceGraceTimer);
         this.connected = false;

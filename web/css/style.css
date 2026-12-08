@@ -490,8 +490,7 @@ h1, h2, .auth-hint, .account-hint, .verify-hint {
 .prefs[open] summary { margin-bottom: 4px; }
 .connection-results { margin: 8px 0 0; padding-inline-start: 20px; font-size: 13px; line-height: 1.65; }
 #connection-check-run { min-height: 44px; margin-top: 8px; }
-#connection-check:not([open]) > :not(summary) { display: none; }
-#call-devices:not([open]) > :not(summary),
+.prefs:not([open]) > :not(summary),
 .landing.guest #call-devices { display: none; }
 #call-devices summary { min-height: 44px; padding-block: 10px; }
 .call-devices-grid { display: grid; gap: 8px; }
@@ -915,6 +914,7 @@ select { cursor: pointer; width: auto; }
 .verify-bar.multi { max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain; }
 .verify-bar.multi:not(.verified) .verify-route { flex-basis: auto; order: 1; font-size: 18px; }
 .verify-bar.multi:not(.verified) .verify-actions { order: 2; }
+.sr-only,
 .verify-bar.multi:not(.verified) .verify-route .notice-text,
 .verify-bar.verified:not(.expanded) .notice-text {
   position: absolute;

@@ -119,6 +119,14 @@ async function sealing(a, b) {
   try { await b.open(env.ciphertext, env.iv, env.epoch); } catch { replayed = true; }
   ok(replayed, 'replayed sealed envelope is rejected');
 
+  const recovery = await a.sealIceRecovery({ kind: 'request', call: 'example' });
+  await assertRejectsRecovery(() => b.open(recovery.ciphertext, recovery.iv, recovery.epoch),
+    'ICE recovery frames cannot be opened as data channel envelopes');
+  await assertRejectsRecovery(() => b.openIceRecovery(env),
+    'the signaling channel refuses a data channel envelope');
+  ok((await b.openIceRecovery(recovery)).call === 'example', 'ICE recovery decrypts in its own context');
+  await assertRejectsRecovery(() => b.openIceRecovery(recovery), 'ICE recovery rejects a previously received frame');
+
   // Padding: wildly different payloads inside one bucket → identical ciphertext
   // length, and every length sits exactly on bucket + 16 (the GCM tag).
   const short = await a.seal({ type: 'chat', text: 'hi' });
@@ -144,6 +152,12 @@ async function sealing(a, b) {
   ok(ctBytes(cover) === ctBytes(short), 'cover packets are the same size as real messages');
   const coverInner = await b.open(cover.ciphertext, cover.iv, cover.epoch);
   ok(coverInner?.type === 'cover', 'cover packet opens to {type:"cover"} (peer will drop it)');
+}
+
+async function assertRejectsRecovery(fn, message) {
+  let rejected = false;
+  try { await fn(); } catch { rejected = true; }
+  ok(rejected, message);
 }
 
 async function binary(a, b) {

@@ -269,6 +269,45 @@ ok(flowed, `encrypted media flows both ways (${flowed?.[0]} / ${flowed?.[1]} byt
 ok(await alice.eval(`!!window.__ddCaptures.at(-1)?.options.audio.deviceId?.exact`),
   'the call uses the explicitly selected microphone');
 
+// Exercise the real ICE restart without cutting the test runner's network.
+// Only the state notification is simulated. Both browsers negotiate fresh
+// credentials and exchange media again on their original connection.
+const transport = (peer) => peer.eval(`(() => {
+  const pc = window.__ddPeerConnections.find((c) => c.currentRemoteDescription);
+  return {
+    local: pc.currentLocalDescription.sdp.match(/^a=ice-ufrag:(.+)$/m)?.[1],
+    remote: pc.currentRemoteDescription.sdp.match(/^a=ice-ufrag:(.+)$/m)?.[1],
+    cert: pc.currentRemoteDescription.sdp.match(/^a=fingerprint:(.+)$/m)?.[1],
+    capture: window.__ddCaptures?.length,
+  };
+})()`);
+const oldTransport = await transport(alice);
+await bob.eval(`(() => {
+  const pc = window.__ddPeerConnections.find((c) => c.currentRemoteDescription);
+  Object.defineProperty(pc, 'connectionState', { configurable: true, value: 'disconnected' });
+  pc.dispatchEvent(new Event('connectionstatechange'));
+  return true;
+})()`);
+ok(await waitFor(() => bob.eval(`document.querySelector('#call-status-bar').textContent.includes('interrupted')`)),
+  'an interrupted active call reports recovery in progress');
+const newTransport = await waitFor(async () => {
+  const a = await transport(alice);
+  const b = await transport(bob);
+  return a.local !== oldTransport.local && a.remote !== oldTransport.remote
+    && a.local === b.remote && a.remote === b.local && a;
+}, { timeout: 17000 });
+ok(newTransport && newTransport.cert === oldTransport.cert && newTransport.capture === oldTransport.capture,
+  'authenticated recovery replaces ICE credentials and keeps the original certificate and media capture');
+await bob.eval(`(() => {
+  const pc = window.__ddPeerConnections.find((c) => c.currentRemoteDescription);
+  delete pc.connectionState;
+  pc.dispatchEvent(new Event('connectionstatechange'));
+  return true;
+})()`);
+ok(await waitFor(async () => await alice.verified() && await bob.verified()
+  && (await alice.mediaState()).overlay && (await bob.mediaState()).overlay),
+  'both browsers stay in the same verified call');
+
 const wakeInCall = [await alice.eval(`window.__wake.held`), await bob.eval(`window.__wake.held`)];
 ok(wakeInCall[0] === 1 && wakeInCall[1] === 1,
   `both sides keep the screen on during the call (${wakeInCall.join('/')})`);
