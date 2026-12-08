@@ -79,7 +79,6 @@ export class DropMethods {
       this.el.dropsCompose.classList.add('hidden');
       this.el.dropsText.value = '';
       this._dropsOpened?.clear();
-      this._dropReceipts?.clear();
     }
   }
 
@@ -125,6 +124,7 @@ export class DropMethods {
     const refresh = this.el.dropsRefresh;
     if (!current()) return;
     refresh.disabled = true;
+    work.vault.pruneDropReceipts().catch(() => {});
     const [contacts, records] = await Promise.all([
       work.vault.listContacts().catch(() => []), work.vault.listDropRecords().catch(() => []),
     ]);
@@ -192,14 +192,10 @@ export class DropMethods {
     const button = row.querySelector('button');
     if (!work.current() || button.disabled) return;
     button.disabled = true;
-    this._dropReceipts ||= new Map();
-    let receipt = this._dropReceipts.get(name.id);
-    if (!receipt) {
-      receipt = crypto.randomUUID().replaceAll('-', '');
-      this._dropReceipts.set(name.id, receipt);
-    }
-    const request = { id: name.id, receipt };
     try {
+      const receipt = await work.vault.getDropReceipt(fp, name.id, work.identity.generation, work.current);
+      const request = { id: name.id, receipt };
+      const forget = () => work.vault.forgetDropReceipt(fp, name.id, receipt).catch(() => {});
       let res;
       try {
         res = await this._postJSON('/api/drop/claim', request, work);
@@ -209,7 +205,7 @@ export class DropMethods {
       }
       if (!res.ok) {
         if (res.status === 404) {
-          this._dropReceipts.delete(name.id);
+          forget();
           row.remove();
         }
         this._renderDropNote(t(res.status === 404 ? 'drops.gone' : 'drops.retry'));
@@ -222,13 +218,13 @@ export class DropMethods {
         await work.vault.saveDropRecord(fp, opened.record, revision, work.identity.generation, work.current);
         return opened.message;
       });
-      if (!work.current() || !row.isConnected) return;
-      this._dropReceipts.delete(name.id);
-      (this._dropsOpened ||= new Set()).add(name.id);
-      row.replaceWith(this._renderOpenedDrop(label, message));
+      if (!work.current()) return;
       // The local ratchet has already advanced. A lost acknowledgement can
       // leave only ciphertext, which the server reaps after the claim window.
-      this._postJSON('/api/drop/ack', request, work).catch(() => {});
+      this._postJSON('/api/drop/ack', request, work).then((ack) => { if (ack.ok) forget(); }).catch(() => {});
+      if (!row.isConnected) return;
+      (this._dropsOpened ||= new Set()).add(name.id);
+      row.replaceWith(this._renderOpenedDrop(label, message));
     } catch {
       if (work.current()) this._renderDropNote(t('drops.unreadable'));
     } finally {

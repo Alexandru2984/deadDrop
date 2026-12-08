@@ -24,11 +24,15 @@ const DB_NAME = 'deaddrop-identity';
 // A v2 record has no owner. Keep its keys outside the v3 namespaces so a
 // normal login cannot claim them. Opening v3 also stops v2 clients on rollback
 // from enumerating records belonging to another account.
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const KEY_STORE = 'identity';
 const TRUST_STORE = 'contacts';
 const DROP_STORE = 'drops';
-const STORES = [KEY_STORE, TRUST_STORE, DROP_STORE];
+const RECEIPT_STORE = 'drop-receipts';
+const STORES = [KEY_STORE, TRUST_STORE, DROP_STORE, RECEIPT_STORE];
+// The server allows five minutes from the claim. Leave a minute for the
+// request to reach it, and treat its clock as authoritative.
+const DROP_RECEIPT_TTL = 6 * 60 * 1000;
 const WIPE_PENDING = 'dd_identity_wipe_pending';
 export const MAX_CONTACT_BACKUP_BYTES = 192 * 1024;
 const MAX_BACKUP_CONTACTS = 256;
@@ -199,10 +203,53 @@ export class IdentityVault {
   }
 
   forgetContact(fp) {
-    return transact([TRUST_STORE, DROP_STORE], 'readwrite', (tx) => {
+    return transact([TRUST_STORE, DROP_STORE, RECEIPT_STORE], 'readwrite', (tx) => {
       const key = this.prefix + fp;
       tx.objectStore(TRUST_STORE).delete(key);
       tx.objectStore(DROP_STORE).delete(key);
+      tx.objectStore(RECEIPT_STORE).delete(prefixed(key + '.'));
+    });
+  }
+
+  getDropReceipt(fp, id, generation, isCurrent) {
+    return transact([KEY_STORE, TRUST_STORE, RECEIPT_STORE], 'readwrite', (tx, result) => {
+      const owner = tx.objectStore(KEY_STORE).get(this.prefix + 'self');
+      const contact = tx.objectStore(TRUST_STORE).get(this.prefix + fp);
+      const store = tx.objectStore(RECEIPT_STORE);
+      const key = this.prefix + fp + '.' + id;
+      const previous = store.get(key);
+      previous.onsuccess = () => {
+        if (owner.result?.generation !== generation || !contact.result || !isCurrent()) { tx.abort(); return; }
+        const now = Date.now();
+        if (previous.result?.expires > now) { result(previous.result.receipt); return; }
+        const receipt = crypto.randomUUID().replaceAll('-', '');
+        store.put({ receipt, expires: now + DROP_RECEIPT_TTL }, key);
+        result(receipt);
+      };
+    });
+  }
+
+  forgetDropReceipt(fp, id, receipt) {
+    return transact(RECEIPT_STORE, 'readwrite', (tx) => {
+      const store = tx.objectStore(RECEIPT_STORE);
+      const key = this.prefix + fp + '.' + id;
+      const previous = store.get(key);
+      previous.onsuccess = () => {
+        if (previous.result?.receipt === receipt) store.delete(key);
+      };
+    });
+  }
+
+  pruneDropReceipts() {
+    return transact(RECEIPT_STORE, 'readwrite', (tx) => {
+      const now = Date.now();
+      const cursor = tx.objectStore(RECEIPT_STORE).openCursor(prefixed(this.prefix));
+      cursor.onsuccess = () => {
+        const item = cursor.result;
+        if (!item) return;
+        if (item.value.expires <= now) item.delete();
+        item.continue();
+      };
     });
   }
 

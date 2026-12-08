@@ -187,8 +187,11 @@ await bob.eval(`(() => {
   return true;
 })()`);
 await bob.eval(`document.querySelector('.drop-waiting button').click(); true`);
-ok(await waitFor(() => bob.eval(`document.querySelector('.drop-note')?.textContent.includes('this tab')`)),
+ok(await waitFor(() => bob.eval(`document.querySelector('.drop-note')?.textContent.includes('this browser')`)),
   'an interrupted response leaves a retry available');
+await home(bob, 'Alice');
+ok(await waitFor(() => bob.eval(`!!document.querySelector('.drop-waiting button')`)),
+  'reloading the tab preserves the ability to collect a pending claim');
 await bob.eval(`document.querySelector('.drop-waiting button').click(); true`);
 const opened = await waitFor(() => bob.eval(`(() => {
   const card = document.querySelector('.drop-opened');
