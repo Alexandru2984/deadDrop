@@ -193,6 +193,7 @@ class DeadDrop {
       fileInput:   $('#file-input'),
       burnToggle:  $('#burn-toggle'),
       ttlSelect:   $('#ttl-select'),
+      defaultTtl:  $('#default-ttl'),
       status:      $('#status'),
       panicBtn:    $('#panic-btn'),
       typingIndicator: $('#typing-indicator'),
@@ -317,8 +318,8 @@ class DeadDrop {
       setPref('theme', e.target.value);
       applyTheme(getPref('theme'));
     });
-    this.el.ttlSelect.value = String(getPref('messageTtl'));
-    this.el.ttlSelect.addEventListener('change', (e) => {
+    this.el.defaultTtl.value = String(getPref('messageTtl'));
+    this.el.defaultTtl.addEventListener('change', (e) => {
       setPref('messageTtl', Number.parseInt(e.target.value, 10));
     });
     this.el.idleSelect.toggleAttribute('data-off', this.el.idleSelect.value === '0');
@@ -802,6 +803,10 @@ class DeadDrop {
 
   _enterChat(code) {
     scrubber().catch(() => {});
+    // Rejoining after a signaling drop keeps this room's selection. Only a
+    // fresh room entry starts from the saved default.
+    this.el.ttlSelect.value = String(getPref('messageTtl'));
+    this.el.burnToggle.checked = false;
     this._showPage('chat');
     this.el.roomCode.textContent = code;
     this.el.roomInfo.classList.remove('hidden');
