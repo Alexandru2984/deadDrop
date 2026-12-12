@@ -18,7 +18,12 @@ concurrency:
 jobs:
   candidate:
     name: Attested deployment candidate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # GitHub stores attestations for public repositories only, when the owner
+    # is a personal account. While this one is private the job is skipped and
+    # scripts/deploy.sh runs without --artifact.
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && !github.event.repository.private
     runs-on: ubuntu-latest
     permissions:
       contents: read

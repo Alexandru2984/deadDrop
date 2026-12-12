@@ -55,7 +55,9 @@ gh run download "$run" --pattern "deaddrop-candidate-$(git rev-parse HEAD)-*" --
 ./scripts/deploy.sh --artifact "$(find "$dir" -name deaddrop-linux-amd64 | head -1)"
 ```
 
-The candidate is kept for seven days.
+The candidate is kept for seven days. GitHub keeps attestations only for public
+repositories when the owner is a personal account. While the repository is
+private, the job is skipped and the release workflow cannot attest either.
 
 ### Remove the obsolete integrity watcher
 
