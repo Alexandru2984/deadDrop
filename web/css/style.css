@@ -2103,7 +2103,6 @@ select { cursor: pointer; width: auto; }
   .verify-sas { font-size: 18px; }
   .chat-header { padding-top: 6px; padding-bottom: 6px; }
   .chat-footer { padding-top: 6px; gap: 6px; }
-  #ttl-select { min-height: 36px; padding-top: 4px; padding-bottom: 4px; }
   .file-preview-img,
   .file-preview-video { max-height: 45vh; }
 }

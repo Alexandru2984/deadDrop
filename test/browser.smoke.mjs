@@ -903,6 +903,20 @@ async function measureLayout(pageLabel) {
       // Controls painted over one another. Nothing spills off the screen when
       // a header's icons slide left over the room code, so the overflow check
       // above never saw it; at 430px the call button sat on the code.
+      //
+      // Measured as painted: the part of a control scrolled out of the
+      // conversation is clipped by it, not drawn over the header above.
+      const painted = (el) => {
+        let { left, top, right, bottom } = el.getBoundingClientRect();
+        for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+          const style = getComputedStyle(p);
+          if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+          const clip = p.getBoundingClientRect();
+          left = Math.max(left, clip.left); right = Math.min(right, clip.right);
+          top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
+        }
+        return { left, top, right, bottom };
+      };
       const overlaps = [];
       const controls = [...document.querySelectorAll('button, input, select, a[href], code, .status')]
         .filter((el) => el.getClientRects().length && el.getBoundingClientRect().width > 0);
@@ -910,7 +924,8 @@ async function measureLayout(pageLabel) {
         for (let j = i + 1; j < controls.length; j++) {
           const a = controls[i], b = controls[j];
           if (a.contains(b) || b.contains(a)) continue;
-          const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+          const ra = painted(a), rb = painted(b);
+          if (ra.right <= ra.left || ra.bottom <= ra.top || rb.right <= rb.left || rb.bottom <= rb.top) continue;
           if (ra.left < rb.right - 1 && rb.left < ra.right - 1
               && ra.top < rb.bottom - 1 && rb.top < ra.bottom - 1) {
             const name = (el) => (el.id ? '#' + el.id : el.className || el.tagName).toString().slice(0, 40);
