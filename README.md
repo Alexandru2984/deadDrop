@@ -340,7 +340,7 @@ this is not a cryptographically deniable-authentication protocol.
 
 ## Build and local test
 
-Prerequisites: Go 1.27.4+ and Node 22+ for the browser self-tests. The minimum
+Prerequisites: Go 1.27.5+ and Node 22+ for the browser self-tests. The minimum
 Go patch level is security-sensitive because the server uses the standard
 library for HTTP, cookies, cryptography, and rooted private-file operations —
 `os.Root` containment in particular has had escapes fixed in patch releases —
