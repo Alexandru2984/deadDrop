@@ -24,6 +24,25 @@ compare rather than take a hash on trust.
   cancelled when their screen closes. A verified connection can advertise one
   offline inbox.
 - The server waits for active HTTP requests before exiting on shutdown.
+- **Security:** built with Go 1.27.5 and golang.org/x/net 0.65.0. They fix
+  GO-2026-7038 (memory use when decoding JSON), GO-2026-7049, GO-2026-7051 and
+  GO-2026-7052 (net/http and HTTP/2). All four were reachable from the server.
+- Calls: the camera and microphone can be previewed and chosen before joining.
+  When a verified call loses its network path, it can recover: the two browsers
+  renegotiate through the encrypted session instead of the server. If that
+  fails, the call ends.
+- Optional reactions in verified conversations. They work only when both people
+  turn them on, and only the author of a message sees a reaction to it.
+- The message timer can be set for the current room on its own, apart from the
+  default for new rooms.
+- Contacts can be exported to a file encrypted with its own passphrase. The file
+  holds only names and fingerprints. Importing adds new contacts and keeps the
+  ones already there.
+- Collecting an offline message that was interrupted can be resumed after the
+  browser is reopened.
+- Deployment can use the server binary CI built and attested for the commit
+  (DEPLOY.md). Production builds now use the same static, cgo-free flags as
+  releases.
 
 ## 0.8.5 — 2026-12-01
 
