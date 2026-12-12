@@ -5,6 +5,14 @@
 # server and client together. This script never edits source or generated
 # integrity files and never commits or pushes.
 set -euo pipefail
+ARTIFACT=""
+if [ "$#" -ne 0 ]; then
+  if [ "$#" -ne 2 ] || [ "$1" != "--artifact" ] || [ ! -f "$2" ]; then
+    echo "Usage: $0 [--artifact /path/to/deaddrop-linux-amd64]" >&2
+    exit 2
+  fi
+  ARTIFACT="$(realpath -e -- "$2")"
+fi
 cd "$(dirname "$0")/.."
 CANDIDATE=""
 DEPLOY_DIR=/opt/deaddrop
@@ -24,6 +32,14 @@ if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
   echo "✗ refusing to deploy a dirty or untracked working tree"
   git status --short
   exit 1
+fi
+REVISION="$(git rev-parse HEAD)"
+
+if [ -n "$ARTIFACT" ]; then
+  echo "▸ verifying CI candidate provenance…"
+  gh attestation verify "$ARTIFACT" --repo Alexandru2984/deadDrop \
+    --signer-workflow Alexandru2984/deadDrop/.github/workflows/ci.yml \
+    --source-ref refs/heads/main --source-digest "$REVISION"
 fi
 
 if systemctl is-active --quiet deaddrop-integrity.service 2>/dev/null \
@@ -58,11 +74,18 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
 echo "▸ building (prod flags)…"
 # Keep the output outside the checkout: even an empty untracked candidate
 # makes Go stamp vcs.modified=true into an otherwise clean release build.
+# Same flags as CI and the release workflow, so production runs the bytes a
+# release or a CI candidate of this commit has (with cgo the result would also
+# depend on the host's C toolchain).
 CANDIDATE="$(mktemp "${TMPDIR:-/tmp}/deaddrop-build.XXXXXX")"
-go build -trimpath -ldflags="-s -w" -o "$CANDIDATE" ./cmd/server/
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$CANDIDATE" ./cmd/server/
+if [ -n "$ARTIFACT" ] && ! cmp -s -- "$ARTIFACT" "$CANDIDATE"; then
+  echo "✗ the local build differs from the attested CI candidate" >&2
+  exit 1
+fi
 chmod 0755 "$CANDIDATE"
 build_info="$(go version -m "$CANDIDATE")"
-if ! printf '%s\n' "$build_info" | awk -v rev="$(git rev-parse HEAD)" '
+if ! printf '%s\n' "$build_info" | awk -v rev="$REVISION" '
   $1 == "build" && $2 == "vcs.revision=" rev { revision = 1 }
   $1 == "build" && $2 == "vcs.modified=false" { clean = 1 }
   END { exit !(revision && clean) }

@@ -41,6 +41,22 @@ manifest passes its read-only check:
 and Node self-tests, validates `/etc/deaddrop.env` with `deaddrop check-config`, swaps
 the binary atomically, checks health, and restores the old binary on failure.
 
+Every push to `main` also has CI build the server and attest it, as the
+"Attested deployment candidate" job. Deploying with that candidate adds a check
+that does not trust this host alone: the script verifies the attestation names
+`ci.yml`, `refs/heads/main` and the checked-out commit, and refuses to continue
+unless its own build is byte-identical to the one CI made:
+
+```bash
+run=$(gh run list --workflow ci.yml --branch main --commit "$(git rev-parse HEAD)" \
+  --json databaseId --jq '.[0].databaseId')
+dir=$(mktemp -d)
+gh run download "$run" --pattern "deaddrop-candidate-$(git rev-parse HEAD)-*" --dir "$dir"
+./scripts/deploy.sh --artifact "$(find "$dir" -name deaddrop-linux-amd64 | head -1)"
+```
+
+The candidate is kept for seven days.
+
 ### Remove the obsolete integrity watcher
 
 The former watcher rewrote hashes after any live edit. That could turn a
