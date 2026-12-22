@@ -33,9 +33,14 @@ console.log('nothing on the public surface comes from anywhere else');
 const OURS = 'https://dead.micutu.com';
 for (const page of pages) {
   const html = read(page);
-  const loaded = [...html.matchAll(/\s(?:src|href)="(https?:\/\/[^"]+)"/g)].map((m) => m[1]);
+  // A plain <a> fetches nothing until someone follows it, so it is checked on
+  // its own: the only other place a page may send a reader is the source code.
+  const loaded = [...html.matchAll(/<(?!a\s)[a-z]+\b[^>]*?\s(?:src|href)="(https?:\/\/[^"]+)"/gi)].map((m) => m[1]);
   const foreign = loaded.filter((u) => new URL(u).origin !== OURS);
   ok(foreign.length === 0, `${page} loads nothing from another origin${foreign.length ? ': ' + foreign.join(', ') : ''}`);
+  const away = [...html.matchAll(/<a\s[^>]*?href="(https?:\/\/[^"]+)"/gi)].map((m) => m[1])
+    .filter((u) => new URL(u).origin !== OURS && !u.startsWith('https://github.com/Alexandru2984/deadDrop'));
+  ok(away.length === 0, `${page} links nowhere else but the source code${away.length ? ': ' + away.join(', ') : ''}`);
 
   // The usual suspects, by name, so a future paste is caught even if it is
   // same-origin-looking or added as an inline snippet.

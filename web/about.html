@@ -28,7 +28,7 @@
   <meta name="twitter:description" content="What Dead Drop protects, what it does not, and how to check it yourself: the threat model, the hybrid P-256 + ML-KEM-768 handshake, and the metadata the service can still see." />
   <meta name="twitter:image" content="https://dead.micutu.com/og.png" />
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"TechArticle","headline":"Dead Drop — security and privacy model","url":"https://dead.micutu.com/about.html","description":"What Dead Drop protects, what it does not, and how to check it yourself: the threat model, the hybrid P-256 + ML-KEM-768 handshake, and the metadata the service can still see.","about":{"@type":"Thing","name":"End-to-end encryption"},"isPartOf":{"@type":"WebApplication","name":"Dead Drop","url":"https://dead.micutu.com/"}}</script>
-  <link rel="stylesheet" href="css/style.css" integrity="sha256-Wj1/MrcllW94v8usuZCFL2z55NgpJ7VDKincjUlQAAQ=" />
+  <link rel="stylesheet" href="css/style.css" integrity="sha256-Y4hHKWYUUjxYbgMdSaUNKcl17OjZfjy3D6DP6PyK/X0=" />
   <link rel="stylesheet" href="css/about.css" integrity="sha256-UBY+f4rSHvjXHssS+Nzbo3eGCEGvCt43TYLVPrKKg6g=" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
 </head>
@@ -99,7 +99,7 @@
 
     <h2>Trusting the code delivered to your browser</h2>
     <p>This is the fundamental limit of browser E2EE. A compromised/coerced server or TLS-terminating provider can send JavaScript that copies plaintext or keys before encryption. CSP, SRI, an embedded bundle, and <code>/SHA256SUMS</code> reduce accidental and some supply-chain changes, but a malicious first-party response can alter the page, script, manifest, and in-page verifier together.</p>
-    <p><a href="/verify.html">Verify the code</a> explains how to compare the manifest through an independent channel. That still cannot prove bytes already executing or detect every targeted response. A separately installed, signed/pinned client is required when the server itself is in the threat model.</p>
+    <p>The <a href="https://github.com/Alexandru2984/deadDrop" rel="noopener">source code is public</a>, and releases are reproducible and signed by the workflow that built them. <a href="/verify.html">Verify the code</a> explains how to compare the manifest through an independent channel. That still cannot prove bytes already executing or detect every targeted response. A separately installed, signed/pinned client is required when the server itself is in the threat model.</p>
 
     <h2>Other non-goals and residual risk</h2>
     <ul>

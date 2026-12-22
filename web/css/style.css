@@ -2060,6 +2060,8 @@ select { cursor: pointer; width: auto; }
   padding-left: 10px;
   margin-bottom: 0;
 }
+.intro-source { margin: 8px 0 0; }
+.intro-source a { display: inline-flex; align-items: center; min-height: 44px; }
 
 .safety-practice {
   margin-bottom: 24px;
