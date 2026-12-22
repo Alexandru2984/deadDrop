@@ -13,8 +13,10 @@
 set -Eeuo pipefail
 
 umask 077
-DATA=/var/lib/deaddrop/data
-BACKUP=/srv/backups/deaddrop
+# Overridable so the restore drill (test/restore.drill.mjs) exercises this very
+# script; the systemd unit sets neither.
+DATA="${DEADDROP_DATA:-/var/lib/deaddrop/data}"
+BACKUP="${DEADDROP_BACKUP_DIR:-/srv/backups/deaddrop}"
 STATE=(users.json invites.json srp_dummy.key)
 
 stamp="$(date -u +'%Y-%m-%dT%H%M%SZ')"

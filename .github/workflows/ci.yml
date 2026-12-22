@@ -202,6 +202,38 @@ jobs:
         if: failure()
         run: cat server.log || true
 
+  # A backup nobody has restored is a guess, and so is a rollback nobody has
+  # tried. This restores one into an empty directory with the production backup
+  # script and DEPLOY.md's steps, runs the previous release on it and then this
+  # build again, and checks each time that an account still logs in with the
+  # storage scope its browser keeps its contacts under.
+  restore-drill:
+    name: Restore and rollback drill
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - name: Build this commit and the previous release
+        run: |
+          go build -o deaddrop ./cmd/server/
+          previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
+          echo "previous release: $previous"
+          git worktree add --detach "$RUNNER_TEMP/previous" "$previous"
+          go build -C "$RUNNER_TEMP/previous" -o "$PWD/deaddrop-previous" ./cmd/server/
+      - name: Run the drill
+        env:
+          DD_NEW: ./deaddrop
+          DD_OLD: ./deaddrop-previous
+        run: node test/restore.drill.mjs
+
   # Real Chrome against the real page. One job per suite, each with its own
   # runner and its own server: these were a single job running five browsers
   # back to back, where one flaky suite took every later one down with it and

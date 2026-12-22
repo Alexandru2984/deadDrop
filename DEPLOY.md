@@ -470,11 +470,11 @@ restricted as `data/` itself: root-only, mode 0700.
 
 ## 8. Releasing
 
-The scoped-storage upgrade adds a private, per-account seed to `users.json`
-on the first start. Take a verified account backup before promoting it.
-Earlier binaries can read that file but can discard the seed when they write
-account changes. A rollback to a pre-upgrade binary needs a maintenance plan
-for those writes. If a seed is lost, the browser creates a new local scope
+The scoped-storage upgrade (0.8.6) adds a private, per-account seed to
+`users.json` on the first start. Take a verified account backup before
+promoting it. Binaries before 0.8.6 can read that file but can discard the seed
+when they write account changes. A rollback to one of them needs a maintenance
+plan for those writes. If a seed is lost, the browser creates a new local scope
 for that account and the previous saved contacts and offline keys become
 unavailable through the app.
 
@@ -605,3 +605,12 @@ client — there is no second thing to roll back.
 
 **Losing account state.** Restore from section 7. Everything else is rebuilt from
 the repo, and no message content is ever on the disk to lose.
+
+Both procedures are rehearsed on every push by CI's "Restore and rollback
+drill" (`test/restore.drill.mjs`). It backs up a live service with
+`scripts/deaddrop-backup` and restores the archive into an empty directory with
+the steps above. It then runs the previous release on the restored data and
+this build again. Each time it checks that the account logs in with the same
+storage scope its browser keeps contacts under, and that the previous release
+leaves the account file untouched. To run it locally, build both binaries and
+call `DD_NEW=./deaddrop DD_OLD=./deaddrop-previous node test/restore.drill.mjs`.
