@@ -53,7 +53,7 @@ for (const page of pages) {
 
 console.log('\nwhat is meant to be found, and what is not');
 
-const indexable = { 'index.html': true, 'ro.html': true, 'about.html': true, 'about.ro.html': true, 'guide.html': true, 'guide.ro.html': true, 'verify.html': false, 'verify.ro.html': false, '404.html': false };
+const indexable = { 'index.html': true, 'ro.html': true, 'about.html': true, 'about.ro.html': true, 'guide.html': true, 'guide.ro.html': true, 'remove-metadata.html': true, 'remove-metadata.ro.html': true, 'verify.html': false, 'verify.ro.html': false, '404.html': false };
 for (const [page, wanted] of Object.entries(indexable)) {
   const html = read(page);
   const blocked = /<meta\s+name="robots"[^>]*content="[^"]*noindex/i.test(html);
@@ -116,6 +116,18 @@ console.log('\nthe security page in both languages');
   // The Romanian verifier must run the same check: same script, same ids.
   const ids = (html) => [...html.matchAll(/id="([^"]+)"/g)].map((m) => m[1]).sort().join();
   ok(ids(ven) === ids(vro) && /src="js\/verify\.js"/.test(vro), 'and runs the same script against the same elements');
+  // The cleaner's own page: one tool, two languages, reached from both guides.
+  const cen = read('remove-metadata.html'), cro = read('remove-metadata.ro.html');
+  ok(alt(cen, 'ro', OURS + '/remove-metadata.ro.html') && alt(cro, 'en', OURS + '/remove-metadata.html')
+    && /<html lang="ro">/.test(cro) && /og:locale" content="ro"/.test(cro),
+    'the metadata cleaner names its other language, the Romanian one saying it is Romanian');
+  ok(count(cen, 'h2') === count(cro, 'h2') && count(cen, 'li') === count(cro, 'li') && count(cen, 'p') === count(cro, 'p'),
+    `and says the same in both (${count(cen, 'h2')}/${count(cro, 'h2')}, ${count(cen, 'li')}/${count(cro, 'li')}, ${count(cen, 'p')}/${count(cro, 'p')})`);
+  ok(ids(cen) === ids(cro) && ids(cen) === ids(gen) && /src="js\/clean\.js"/.test(cen) && /src="js\/clean\.js"/.test(cro),
+    'and runs the guide\'s cleaner against the same elements');
+  ok(/href="\/remove-metadata\.html"/.test(gen) && /href="\/remove-metadata\.ro\.html"/.test(gro)
+    && /href="\/remove-metadata\.html"[^>]*data-i18n-href="clean\.href"/.test(index),
+    'the guides and the home page link to it');
 }
 
 console.log('\ninstalled on a home screen');

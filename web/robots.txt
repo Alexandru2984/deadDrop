@@ -1,9 +1,9 @@
 # Dead Drop
 #
-# The landing page, the security model and the guide to what files give away
-# are meant to be found: the service is not a secret, and someone deciding
-# whether to trust it should be able to read what it does and does not protect
-# before registering.
+# The landing page, the security model, the guide to what files give away and
+# the tool that cleans them are meant to be found: the service is not a secret,
+# and someone deciding whether to trust it should be able to read what it does
+# and does not protect before registering.
 #
 # Nothing sensitive lives at a path. Room codes travel in the URL fragment
 # (#join=…), which a browser never sends to a server and a crawler never sees,
@@ -16,6 +16,8 @@ Allow: /about.html
 Allow: /about.ro.html
 Allow: /guide.html
 Allow: /guide.ro.html
+Allow: /remove-metadata.html
+Allow: /remove-metadata.ro.html
 Allow: /og.png
 
 # The verifier reports what *this* server is currently serving. An indexed copy

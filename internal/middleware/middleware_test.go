@@ -159,19 +159,21 @@ func TestSecurityHeaders(t *testing.T) {
 func TestSecurityHeadersLeaveOnlyPublicPagesIndexable(t *testing.T) {
 	handler := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	for path, want := range map[string]string{
-		"/":               "",
-		"/about.html":     "",
-		"/about.ro.html":  "",
-		"/ro.html":        "",
-		"/guide.html":     "",
-		"/guide.ro.html":  "",
-		"/og.png":         "",
-		"/verify.html":    "noindex",
-		"/verify.ro.html": "noindex",
-		"/api/me":         "noindex",
-		"/js/app.js":      "noindex",
-		"/index.html":     "noindex",
-		"/missing":        "noindex",
+		"/":                        "",
+		"/about.html":              "",
+		"/about.ro.html":           "",
+		"/ro.html":                 "",
+		"/guide.html":              "",
+		"/guide.ro.html":           "",
+		"/remove-metadata.html":    "",
+		"/remove-metadata.ro.html": "",
+		"/og.png":                  "",
+		"/verify.html":             "noindex",
+		"/verify.ro.html":          "noindex",
+		"/api/me":                  "noindex",
+		"/js/app.js":               "noindex",
+		"/index.html":              "noindex",
+		"/missing":                 "noindex",
 	} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))

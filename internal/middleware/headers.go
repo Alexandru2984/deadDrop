@@ -5,18 +5,20 @@ import (
 )
 
 // indexable are the pages a search engine may list: the app, what it
-// protects and how, what a file gives away, and the picture a shared link
-// shows. Everything else is
-// marked noindex — the verifier, whose verdict means something only live;
-// the API; the code and assets behind the pages; and whatever is not found.
+// protects and how, what a file gives away and the tool that cleans one, and
+// the picture a shared link shows. Everything else is marked noindex — the
+// verifier, whose verdict means something only live; the API; the code and
+// assets behind the pages; and whatever is not found.
 var indexable = map[string]bool{
-	"/":              true,
-	"/ro.html":       true,
-	"/about.html":    true,
-	"/about.ro.html": true,
-	"/guide.html":    true,
-	"/guide.ro.html": true,
-	"/og.png":        true,
+	"/":                        true,
+	"/ro.html":                 true,
+	"/about.html":              true,
+	"/about.ro.html":           true,
+	"/guide.html":              true,
+	"/guide.ro.html":           true,
+	"/remove-metadata.html":    true,
+	"/remove-metadata.ro.html": true,
+	"/og.png":                  true,
 }
 
 // SecurityHeaders adds strict security headers to every response. The app owns

@@ -1104,7 +1104,7 @@ for (const vp of VIEWPORTS) {
 // The standalone pages carry the security explanations and the integrity
 // checker. They are reached from the app but never exercised by any other
 // suite, so nothing would notice them breaking on a phone.
-for (const page of ['ro.html', 'about.html', 'about.ro.html', 'guide.html', 'guide.ro.html', 'verify.html', 'verify.ro.html']) {
+for (const page of ['ro.html', 'about.html', 'about.ro.html', 'guide.html', 'guide.ro.html', 'remove-metadata.html', 'remove-metadata.ro.html', 'verify.html', 'verify.ro.html']) {
   for (const vp of VIEWPORTS) {
     await emulatePhone(vp);
     await sessionSend('Page.navigate', { url: `${BASE}/${page}` });
@@ -1121,6 +1121,37 @@ for (const page of ['ro.html', 'about.html', 'about.ro.html', 'guide.html', 'gui
     }
   }
 }
+
+// The cleaner's own page has to clean, not just lay out: hand it a photo that
+// names its author and read back the copy it offers to save.
+await sessionSend('Page.navigate', { url: `${BASE}/remove-metadata.html` });
+await waitFor(async () => sessionEval('document.readyState === "complete"').catch(() => false), { timeout: 10000 });
+await sessionEval(`(() => {
+  // The page's policy keeps fetch() off blob: URLs, so keep the copy it offers.
+  const offer = URL.createObjectURL;
+  window.__offered = [];
+  URL.createObjectURL = (blob) => { window.__offered.push(blob); return offer(blob); };
+  const seg = (m, s) => [0xff, m, (s.length + 2) >> 8, (s.length + 2) & 255, ...[...s].map((c) => c.charCodeAt(0))];
+  const bytes = new Uint8Array([0xff, 0xd8,
+    ...seg(0xe1, 'http://ns.adobe.com/xap/1.0/\\0<x:xmpmeta><dc:creator>Alice Tester</dc:creator></x:xmpmeta>'),
+    ...seg(0xfe, 'Shot on Alice-Phone'),
+    0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0, 0x12, 0x34, 0x56, 0xff, 0xd9]);
+  const files = new DataTransfer();
+  files.items.add(new File([bytes], 'IMG_20261222_101500.jpg', { type: 'image/jpeg' }));
+  const input = document.getElementById('clean-input');
+  input.files = files.files;
+  input.dispatchEvent(new Event('change'));
+  return true;
+})()`);
+const cleanedCopy = await waitFor(() => sessionEval(`(async () => {
+  const save = document.querySelector('#clean-results .clean-save');
+  if (!save) return false;
+  const text = new TextDecoder('latin1').decode(await window.__offered.at(-1).arrayBuffer());
+  return JSON.stringify({ name: save.download, alice: text.includes('Alice'), jpeg: text.startsWith('\\xff\\xd8') });
+})()`), { timeout: 10000 });
+const copy = cleanedCopy ? JSON.parse(cleanedCopy) : {};
+ok(copy.jpeg && copy.alice === false && copy.name && !copy.name.includes('20261222'),
+  `the metadata cleaner page returns the photo without its author or its camera-made name (${cleanedCopy || 'no copy'})`);
 
 // The Romanian verifier runs the same check and reports it in Romanian.
 await sessionSend('Page.navigate', { url: `${BASE}/verify.ro.html` });
