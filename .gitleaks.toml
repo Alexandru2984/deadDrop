@@ -16,3 +16,11 @@ description = "Sample IndexNow keys in the tests of an earlier commit; the key i
 targetRules = ["generic-api-key"]
 regexes = ['''3f9a1c2b-?0d4e''']
 paths = ['''^cmd/server/indexnow_test\.go$''']
+
+[[allowlists]]
+description = "Fixed TURN secret the relay probe tests share with their fake relay"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+regexes = ['''probeSecret = "probe-secret-with-at-least-32-characters"''']
+paths = ['''^internal/turn/probe_test\.go$''']
