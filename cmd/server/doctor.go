@@ -14,6 +14,7 @@ import (
 	"time"
 
 	deaddrop "deaddrop"
+	"deaddrop/internal/turn"
 )
 
 // `deaddrop doctor` answers a different question from `check-config`.
@@ -25,7 +26,9 @@ import (
 // is the only question worth asking before letting anyone in.
 //
 // It exits non-zero if anything failed, so it can be a cron job or a
-// pre-invite gate rather than something a human has to remember to read.
+// pre-invite gate rather than something a human has to remember to read: 1 when
+// the app itself is wrong, 2 when only the relay is. A deploy rolls back on the
+// first and not the second, since swapping this binary cannot mend coturn.
 
 const backupDir = "/srv/backups/deaddrop"
 
@@ -41,6 +44,8 @@ type finding struct {
 	// warn marks something worth seeing that should not fail the run — a check
 	// that could not be performed rather than one that came back bad.
 	warn bool
+	// relay marks a check of coturn rather than of this service.
+	relay bool
 }
 
 func runDoctor() {
@@ -53,9 +58,10 @@ func runDoctor() {
 		checkIndexable,
 		checkBackupFreshness,
 		checkRelayPrivacy,
+		checkRelay,
 	}
 
-	var failed, warned int
+	var failed, relayFailed, warned int
 	for _, check := range checks {
 		f := check()
 		switch {
@@ -63,7 +69,11 @@ func runDoctor() {
 			warned++
 			fmt.Printf("  ?  %-22s %v\n", f.name, f.err)
 		case f.err != nil:
-			failed++
+			if f.relay {
+				relayFailed++
+			} else {
+				failed++
+			}
 			fmt.Printf("  ✗  %-22s %v\n", f.name, f.err)
 		default:
 			fmt.Printf("  ✓  %-22s %s\n", f.name, f.detail)
@@ -72,8 +82,11 @@ func runDoctor() {
 
 	switch {
 	case failed > 0:
-		fmt.Printf("\n%d check(s) failed\n", failed)
+		fmt.Printf("\n%d check(s) failed\n", failed+relayFailed)
 		os.Exit(1)
+	case relayFailed > 0:
+		fmt.Printf("\nthe service is healthy; %d relay check(s) failed\n", relayFailed)
+		os.Exit(2)
 	case warned > 0:
 		fmt.Printf("\nall checks passed, %d could not be performed\n", warned)
 	default:
@@ -447,13 +460,31 @@ func checkRelayPrivacy() finding {
 		return finding{name: name, err: fmt.Errorf("cannot read %s (run as root): %w", turnConfigPath, err), warn: true}
 	}
 	if problem := turnConfigProblem(string(raw)); problem != "" {
-		return finding{name: name, err: errors.New(problem)}
+		return finding{name: name, relay: true, err: errors.New(problem)}
 	}
 	retention, err := journaldRetention(journaldDropInDir)
 	if err != nil || retention == "" {
-		return finding{name: name, err: errors.New("journald keeps logs indefinitely; set MaxRetentionSec in " + journaldDropInDir)}
+		return finding{name: name, relay: true, err: errors.New("journald keeps logs indefinitely; set MaxRetentionSec in " + journaldDropInDir)}
 	}
 	return finding{name: name, detail: "coturn silent, journald keeps " + retention}
+}
+
+// checkRelay asks every advertised relay for an allocation with a credential
+// this server mints, as a browser would. A relay that is down, or that no
+// longer shares this server's secret, leaves the site looking healthy while
+// every call that needs it — all of them, on the default setting — fails.
+func checkRelay() finding {
+	const name = "relay"
+	cfg := turn.FromEnv()
+	if !cfg.Enabled() {
+		return finding{name: name, detail: "no relay advertised"}
+	}
+	for _, url := range cfg.TurnURLs {
+		if err := cfg.Probe(url, 5*time.Second); err != nil {
+			return finding{name: name, relay: true, err: fmt.Errorf("%s: %w", url, err)}
+		}
+	}
+	return finding{name: name, detail: fmt.Sprintf("%d relay URL(s) allocate with this server's credentials", len(cfg.TurnURLs))}
 }
 
 // turnConfigProblem names the first privacy or availability defect in a

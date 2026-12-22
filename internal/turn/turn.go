@@ -100,16 +100,11 @@ func (c Config) Handler() http.HandlerFunc {
 			servers = append(servers, iceServer{URLs: c.StunURLs})
 		}
 		if c.Enabled() {
-			expiry := time.Now().Add(credTTL).Unix()
-			nonce := make([]byte, 8)
-			if _, err := rand.Read(nonce); err != nil {
+			username, cred, err := c.credential(time.Now().Add(credTTL))
+			if err != nil {
 				http.Error(w, "could not issue TURN credential", http.StatusInternalServerError)
 				return
 			}
-			username := strconv.FormatInt(expiry, 10) + ":" + hex.EncodeToString(nonce)
-			mac := hmac.New(sha1.New, []byte(c.Secret))
-			mac.Write([]byte(username))
-			cred := base64.StdEncoding.EncodeToString(mac.Sum(nil))
 			servers = append(servers, iceServer{URLs: c.TurnURLs, Username: username, Credential: cred})
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -119,6 +114,20 @@ func (c Config) Handler() http.HandlerFunc {
 			"ttl":        int(credTTL.Seconds()),
 		})
 	}
+}
+
+// credential mints a TURN REST credential that expires at the given time: the
+// username is the expiry and a random tag, the password its HMAC under the
+// secret coturn shares.
+func (c Config) credential(expiry time.Time) (username, password string, err error) {
+	nonce := make([]byte, 8)
+	if _, err := rand.Read(nonce); err != nil {
+		return "", "", err
+	}
+	username = strconv.FormatInt(expiry.Unix(), 10) + ":" + hex.EncodeToString(nonce)
+	mac := hmac.New(sha1.New, []byte(c.Secret))
+	mac.Write([]byte(username))
+	return username, base64.StdEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
 func splitCSV(raw string) []string {

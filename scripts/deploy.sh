@@ -157,19 +157,23 @@ if [ "$healthy" = "1" ]; then
   # PORT and HOST live in the systemd unit, not the env file, so pass them the
   # same way check-config does. Without them doctor cannot tell which service to
   # look at, and it refuses to guess.
+  doctor=0
   if [ -r /etc/deaddrop.env ]; then
-    if ! ( set -a; . /etc/deaddrop.env; set +a
+    ( set -a; . /etc/deaddrop.env; set +a
       PORT="${PORT:-8100}" HOST="${HOST:-127.0.0.1}" "$DEPLOYED" doctor
-    ); then
-      healthy=0
-    fi
+    ) || doctor=$?
   else
-    if ! sudo /bin/bash -c 'set -a; . /etc/deaddrop.env; set +a
+    sudo /bin/bash -c 'set -a; . /etc/deaddrop.env; set +a
       PORT="${PORT:-8100}" HOST="${HOST:-127.0.0.1}" "$1" doctor' \
-      _ "$DEPLOYED"; then
-      healthy=0
-    fi
+      _ "$DEPLOYED" || doctor=$?
   fi
+  # 2 means only the relay failed. The previous binary would not mend it, so
+  # the new one stays and the relay is left for a human.
+  case "$doctor" in
+    0) ;;
+    2) echo "  ⚠ the relay failed its checks; this deploy did not cause that and stays in place" ;;
+    *) healthy=0 ;;
+  esac
 fi
 
 if [ "$healthy" != "1" ]; then

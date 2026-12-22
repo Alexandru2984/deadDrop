@@ -538,6 +538,7 @@ machine right now:
 | delivered bundle | a CDN or proxy rewriting the page browsers actually receive |
 | backups | a daily timer that has been failing every day |
 | relay privacy | coturn logging client addresses again, a deny rule that blocks every relay, journald without retention |
+| relay | a relay that is down, no longer shares `TURN_SECRET`, or allocates for anyone without a credential |
 
 The delivered-bundle check is the one that is not about this machine. It fetches
 the page and the entry module from the loopback origin and from the public URL
@@ -559,7 +560,11 @@ A failed run leaves `deaddrop-doctor.service` failed, which `systemctl --failed`
 and any unit-state monitor will show; `journalctl -u deaddrop-doctor` says why.
 
 It exits non-zero on failure, so it works as a cron entry or as a gate before
-handing out invites. Run it as root, or the backup check reports that it could
+handing out invites: 1 when the service itself is wrong, 2 when only the relay
+is. The relay check asks each advertised `TURN_URLS` entry for an allocation, as
+a browser would, with a credential this server mints, then releases it. After a
+deploy, `scripts/deploy.sh` restores the previous binary on 1 and keeps the new
+one on 2, since the old binary would not mend coturn. Run it as root, or the backup check reports that it could
 not look rather than that anything is wrong.
 
 `GET /api/health` answers only after a round trip through the goroutine that
