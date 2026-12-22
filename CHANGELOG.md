@@ -9,7 +9,14 @@ SHA-256 of the client it serves. The build is reproducible, so the same commit
 yields the same binary on any machine with the same Go version — rebuild and
 compare rather than take a hash on trust.
 
-## Unreleased
+## 0.8.6 — 2026-12-22
+
+**If you run your own instance, back up account state before upgrading**
+(DEPLOY.md, section 7). On its first start this version adds a private seed
+to each account in `users.json`, from which browsers derive where they keep
+that account's contacts and offline keys. Earlier versions can drop the seed
+when they write an account change. Going back to 0.8.5 after that loses the
+contacts saved in every browser.
 
 - Saved identities and offline keys are scoped to the current account and its
   credential slot. A session change clears secrets in the other tabs of the
@@ -40,6 +47,22 @@ compare rather than take a hash on trust.
   ones already there.
 - Collecting an offline message that was interrupted can be resumed after the
   browser is reopened.
+- A page of its own for the metadata cleaner, in English and Romanian:
+  `/remove-metadata.html`. It cleans in the browser and uploads nothing, as
+  the one in the guide does.
+- The site links to its public source code from the sign-in page, the menu,
+  the Romanian entry page and the security pages.
+- Fix: on a screen under 600px tall the message timer was 36px high, smaller
+  than every other control.
+- `deaddrop doctor` checks the relay by asking it for an allocation with a
+  credential the server mints, as a browser would. It catches a relay that is
+  down, one that no longer shares `TURN_SECRET`, and one that allocates
+  without a credential. Relay failures exit with 2, and a deploy keeps the new
+  binary on them, since rolling back would not mend the relay.
+- CI rehearses restore and rollback on every push. It restores a backup into
+  an empty directory, then runs the previous release on that data and the
+  current build again. Each time an account has to log in with its storage
+  scope intact.
 - Deployment can use the server binary CI built and attested for the commit
   (DEPLOY.md). Production builds now use the same static, cgo-free flags as
   releases.
