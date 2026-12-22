@@ -593,9 +593,11 @@ manifest the service serves identifies the client inside the binary exactly.
 moved on and the deploy did not. That is not hypothetical — production ran a
 three-day-old binary while every fix since sat unshipped, and nothing said so.
 
-The build is reproducible: `go build -trimpath -ldflags="-s -w" -o deaddrop
-./cmd/server/` at a given commit yields the same bytes on any machine with the
-same Go version, and CI checks that on every push. So the binary can be verified
+The build is reproducible: `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"
+-o deaddrop ./cmd/server/` at a given commit yields the same bytes on any
+machine with the same Go version, and CI checks that on every push. The clone
+needs the release tags: Go stamps a module version derived from the latest
+one, so a shallow clone without them builds different bytes. So the binary can be verified
 rather than trusted — rebuild the commit and compare `sha256sum`.
 
 **A bad deploy.** `scripts/deploy.sh` keeps the previous binary and restores it

@@ -74,9 +74,10 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
 echo "▸ building (prod flags)…"
 # Keep the output outside the checkout: even an empty untracked candidate
 # makes Go stamp vcs.modified=true into an otherwise clean release build.
-# Same flags as CI and the release workflow, so production runs the bytes a
-# release or a CI candidate of this commit has (with cgo the result would also
-# depend on the host's C toolchain).
+# Same flags as CI and the release workflow, so this matches CI's candidate of
+# the commit byte for byte (with cgo it would also depend on the host's C
+# toolchain). A release built later from its tag differs only in the module
+# version Go stamps from that tag.
 CANDIDATE="$(mktemp "${TMPDIR:-/tmp}/deaddrop-build.XXXXXX")"
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$CANDIDATE" ./cmd/server/
 if [ -n "$ARTIFACT" ] && ! cmp -s -- "$ARTIFACT" "$CANDIDATE"; then
