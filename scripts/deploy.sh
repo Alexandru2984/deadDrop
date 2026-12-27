@@ -177,6 +177,14 @@ if [ "$healthy" = "1" ]; then
   esac
 fi
 
+if [ "$healthy" = "1" ]; then
+  if ! sudo install -d -o root -g root -m 0755 "$DEPLOY_DIR/web" ||
+     ! sudo install -o root -g root -m 0644 web/SHA256SUMS "$DEPLOY_DIR/web/.manifest-next" ||
+     ! sudo mv -f "$DEPLOY_DIR/web/.manifest-next" "$DEPLOY_DIR/web/SHA256SUMS"; then
+    healthy=0
+  fi
+fi
+
 if [ "$healthy" != "1" ]; then
   echo "  ✗ deployment health check failed; restoring previous binary"
   if [ "$HAD_OLD" = "1" ]; then

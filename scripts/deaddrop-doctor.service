@@ -7,9 +7,8 @@ Wants=network-online.target
 Type=oneshot
 User=root
 Group=root
-# The deployed-bundle check compares the running service with the checkout's
-# manifest, so doctor runs from the checkout. It only reads.
-WorkingDirectory=/home/micu/deaddrop
+# Doctor compares the running service with the root-controlled deployed manifest.
+WorkingDirectory=/opt/deaddrop
 EnvironmentFile=/etc/deaddrop.env
 Environment=PORT=8100
 Environment=HOST=127.0.0.1
