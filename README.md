@@ -441,3 +441,7 @@ The live SRP migration test is `node test/srp.e2e.mjs` against a disposable loca
 server. Production setup and the required pre-deploy configuration changes are in
 [`DEPLOY.md`](DEPLOY.md); the containerised install for anyone else is in
 [`INSTALL.md`](INSTALL.md).
+
+## License
+
+[MIT](LICENSE). The files in `web/js/vendor/` keep their own licenses.
